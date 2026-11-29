@@ -594,3 +594,15 @@ p3 = [t for t, k in rsim.presses if k == 3]
 assert p3, "allowed flask should be used while running"                         # 60% left, but allowed
 assert all(b - a >= 1.4 for a, b in zip(p3, p3[1:])), p3                         # still never double-pressed
 print(f"'can be used while running' flask pressed at {p3} with 60% left - ok")
+
+# ---- globe 'press again after' is the real gap (no hidden 1.5 s / verify wait) ----
+gs = GlobeSim(); gs.globe = 30.0
+cfg = da.default_config(); s1 = da.slot_cfg(cfg, 1)
+s1["globe"] = {"box": [0, 0, 10, 10], "below": 80, "again_ms": 200}
+gc = da.FlaskController(gs.read, gs.press, clock=gs.now, sleep=gs.sleep, rng=random.Random(5), log=lambda m: None,
+                        **da.controller_options(cfg))
+gc.run(4)
+p1 = [t for t, k in gs.presses if k == 1]
+gaps = [round(b - a, 2) for a, b in zip(p1, p1[1:])]
+assert len(p1) >= 6 and max(gaps) < 0.7, (p1, gaps)
+print(f"globe 'press again after 0.2 s': {len(p1)} presses in 4 s, gaps {min(gaps)}-{max(gaps)} s - ok")

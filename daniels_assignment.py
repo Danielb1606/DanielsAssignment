@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.8.9"
+__version__ = "1.9.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1247,8 +1247,8 @@ class FlaskController:
             rd = r[slot]
             if (rd.visible and rd.globe is not None and rd.globe < o["globe_below"]
                     and not self._still_running(slot, rd, now)
-                    and slot not in self.queued and slot not in self.verify
-                    and now - self.last_press.get(slot, -1e9) >= self.cooldown
+                    and slot not in self.queued
+                    and now - self.last_press.get(slot, -1e9) >= o["globe_again"]     # your 'press again after'
                     and now - self.last_globe_press.get(slot, -1e9) >= o["globe_again"]):
                 self.last_globe_press[slot] = now
                 self._schedule(slot, now, f"globe at {rd.globe:.0f}% (below {o['globe_below']:g}%)")
@@ -1257,10 +1257,12 @@ class FlaskController:
         """A flask whose effect still has at least its 'use again below' % left (10% by
         default) is never used - pressing it would waste a charge. Also covers the
         moment right after a press, before its timer strip shows up."""
-        if now - self.last_press.get(slot, -1e9) < ACTIVATION_GRACE + 1.0:
-            return True                                    # never a double press
         if self.slot_opts.get(slot, {}).get("use_while_running"):
             return False                                   # you allowed this flask to be used while running
+        if self.kinds.get(slot) not in BAR_KINDS:
+            return False                                   # no timer strip to wait for
+        if now - self.last_press.get(slot, -1e9) < ACTIVATION_GRACE + 1.0:
+            return True                                    # its strip hasn't shown up yet: no double press
         return bool(rd.active) and rd.remaining * 100 >= self.refresh_below.get(slot, UTILITY_REFRESH_BELOW)
 
     def update_options(self, kinds: Dict[int, str], refresh_below: Dict[int, float],

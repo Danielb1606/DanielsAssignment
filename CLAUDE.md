@@ -20,6 +20,9 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   until its strip appears. Only works for flasks with a timer strip box (quicksilver/utility).
   Per flask Dan can override it: Settings for flask N -> While it's running -> "Can be used even while it's
   running" (`use_while_running`); the ~1.5 s after-press guard still applies (no double presses).
+- Globe 'press again after' is the real minimum gap for globe presses (no verify wait, no main cooldown); the
+  1.5 s after-press guard only applies to strip flasks in 'wait' mode. Real gap = setting + check spacing
+  (1/checks_per_second) + the flask's random delay.
 - A globe-linked flask is pressed when its normal rule fires (life/mana: when full) OR the globe is low.
 - Per flask (name menu → Settings for flask N…): own press delay range (`delay_min_ms`/`delay_max_ms`,
   else the main 150-300 ms), and an optional globe link (`globe`: box + colour like a trigger, `below` %
