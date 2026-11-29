@@ -475,9 +475,18 @@ class FlaskSettingsDialog(tk.Toplevel):
             b = section("Globe", "Not linked. Use “Link to a globe…” on the flask's name menu to press "
                         "this flask when your life or mana globe gets low.")
 
-        if kind == "utility":
-            b = section("Utility", "Used when it's full and less than this much of its effect is left.")
-            field(b, "refresh", "Use again below", self.sc.get("refresh_below", core.UTILITY_REFRESH_BELOW), "% left")
+        b = section("While it's running", "When the strip under this flask shows its effect is still running.")
+        self.run_var = tk.StringVar(value="allow" if self.sc.get("use_while_running") else "wait")
+        for val, label in (("wait", "Wait until it's nearly over (saves charges)"),
+                           ("allow", "Can be used even while it's running")):
+            tk.Radiobutton(b, text=label, value=val, variable=self.run_var, bg=PANEL, fg=TEXT, selectcolor=PANEL_2,
+                           activebackground=PANEL, activeforeground=TEXT, font=FONT, highlightthickness=0,
+                           anchor="w").pack(anchor="w")
+        field(b, "refresh", "Nearly over = less than", self.sc.get("refresh_below", core.UTILITY_REFRESH_BELOW), "% left")
+        if kind not in core.BAR_KINDS and not self.sc.get("bar_box"):
+            tk.Label(b, text="This flask has no timer strip to read, so this only works once it's a Quicksilver or "
+                     "Utility flask (or has a strip set).", bg=PANEL, fg=MUTED, font=SMALL, justify="left",
+                     wraplength=420).pack(anchor="w", pady=(4, 0))
 
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill="x", padx=20, pady=(4, 16))
@@ -507,7 +516,7 @@ class FlaskSettingsDialog(tk.Toplevel):
                 below = self._num("below", 1, 99, "Globe %")
                 again = self._num("again", 0.2, 60, "Press again after")
             if "refresh" in self.vars:
-                refresh = self._num("refresh", 1, 100, "Use again below")
+                refresh = self._num("refresh", 1, 100, "Nearly over %")
         except ValueError as e:
             self.err.config(text=str(e))
             return
@@ -523,7 +532,12 @@ class FlaskSettingsDialog(tk.Toplevel):
             notes.append(f"globe below {below:g}%")
         if refresh is not None:
             self.sc["refresh_below"] = refresh
-            notes.append(f"used again below {refresh:g}% left")
+        if self.run_var.get() == "allow":
+            self.sc["use_while_running"] = True
+            notes.append("can be used while running")
+        else:
+            self.sc.pop("use_while_running", None)
+            notes.append(f"waits until under {refresh:g}% left" if refresh is not None else "waits until nearly over")
         self.saved = f"Flask {self.slot} saved" + (": " + ", ".join(notes) if notes else "") + "."
         self.destroy()
 

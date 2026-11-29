@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.8.8"
+__version__ = "1.8.9"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -216,6 +216,8 @@ def slot_options(cfg: Optional[dict]) -> Dict[int, dict]:
         if g and g.get("box"):
             o["globe_below"] = float(g.get("below", GLOBE_BELOW))
             o["globe_again"] = float(g.get("again_ms", GLOBE_AGAIN_MS)) / 1000.0
+        if sc.get("use_while_running"):
+            o["use_while_running"] = True             # may be pressed even while its timer strip is showing
         out[int(sc["slot"])] = o
     return out
 
@@ -1233,7 +1235,8 @@ class FlaskController:
         # utility flasks: keep each one's effect going on its own (no taking turns)
         for slot in self.utility:
             rd = r[slot]
-            low = (not rd.active) or rd.remaining * 100 < self.refresh_below.get(slot, 10)
+            low = (not rd.active) or rd.remaining * 100 < self.refresh_below.get(slot, 10) \
+                or self.slot_opts.get(slot, {}).get("use_while_running", False)
             if (rd.visible and rd.full and low and self._can_schedule(slot, now)
                     and now - self.last_press.get(slot, -1e9) >= ACTIVATION_GRACE + 1.0):
                 self._schedule(slot, now)
@@ -1255,7 +1258,9 @@ class FlaskController:
         default) is never used - pressing it would waste a charge. Also covers the
         moment right after a press, before its timer strip shows up."""
         if now - self.last_press.get(slot, -1e9) < ACTIVATION_GRACE + 1.0:
-            return True
+            return True                                    # never a double press
+        if self.slot_opts.get(slot, {}).get("use_while_running"):
+            return False                                   # you allowed this flask to be used while running
         return bool(rd.active) and rd.remaining * 100 >= self.refresh_below.get(slot, UTILITY_REFRESH_BELOW)
 
     def update_options(self, kinds: Dict[int, str], refresh_below: Dict[int, float],

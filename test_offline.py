@@ -581,3 +581,16 @@ rsim.left = 0.05
 rc.run(2)
 assert any(k == 3 for _, k in rsim.presses), rsim.presses            # under 10% left + globe low: used
 print("running flasks (>=10% left) are never re-used, even with the globe low - ok")
+
+# ---- per flask: allow use while its effect is still running ----
+rsim = RunSim(); rsim.globe = 20.0
+cfg = da.default_config(); sc3 = da.slot_cfg(cfg, 3); sc3["kind"] = "utility"
+sc3["globe"] = {"box": [0, 0, 10, 10], "below": 50, "again_ms": 2000}
+sc3["use_while_running"] = True
+rc = da.FlaskController(rsim.read, rsim.press, clock=rsim.now, sleep=rsim.sleep, rng=random.Random(4),
+                        log=lambda m: None, **da.controller_options(cfg))
+rc.run(5)
+p3 = [t for t, k in rsim.presses if k == 3]
+assert p3, "allowed flask should be used while running"                         # 60% left, but allowed
+assert all(b - a >= 1.4 for a, b in zip(p3, p3[1:])), p3                         # still never double-pressed
+print(f"'can be used while running' flask pressed at {p3} with 60% left - ok")
