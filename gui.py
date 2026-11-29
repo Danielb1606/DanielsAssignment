@@ -470,7 +470,9 @@ class FlaskSettingsDialog(tk.Toplevel):
             b = section("Globe", "Pressed whenever the linked globe drops below this much of its colour "
                         "(as well as its normal rule). The card shows the globe % live in Test mode.")
             field(b, "below", "Press when the globe is below", g.get("below", core.GLOBE_BELOW), "%")
-            field(b, "again", "If still low, press again after", g.get("again_ms", core.GLOBE_AGAIN_MS) / 1000, "seconds")
+            field(b, "again", "If still low, press again after (min)", g.get("again_ms", core.GLOBE_AGAIN_MS) / 1000, "seconds")
+            field(b, "again_max", "...up to (max)", g.get("again_max_ms", g.get("again_ms", core.GLOBE_AGAIN_MS)) / 1000,
+                  "seconds (random in between)")
         else:
             b = section("Globe", "Not linked. Use “Link to a globe…” on the flask's name menu to press "
                         "this flask when your life or mana globe gets low.")
@@ -514,7 +516,10 @@ class FlaskSettingsDialog(tk.Toplevel):
             below = again = refresh = None
             if "below" in self.vars:
                 below = self._num("below", 1, 99, "Globe %")
-                again = self._num("again", 0.2, 60, "Press again after")
+                again = self._num("again", 0.02, 60, "Press again after")
+                again_max = self._num("again_max", 0.02, 60, "Press again - max")
+                if again_max < again:
+                    raise ValueError("Press again: the max can't be less than the min")
             if "refresh" in self.vars:
                 refresh = self._num("refresh", 1, 100, "Nearly over %")
         except ValueError as e:
@@ -529,6 +534,7 @@ class FlaskSettingsDialog(tk.Toplevel):
         if below is not None:
             self.sc["globe"]["below"] = below
             self.sc["globe"]["again_ms"] = int(again * 1000)
+            self.sc["globe"]["again_max_ms"] = int(again_max * 1000)
             notes.append(f"globe below {below:g}%")
         if refresh is not None:
             self.sc["refresh_below"] = refresh
@@ -1616,6 +1622,7 @@ class SettingsDialog(tk.Toplevel):
         button(bar, "Reset to defaults", self._reset, kind="ghost").pack(side="left")
         button(bar, "Save", self._save, kind="primary").pack(side="right")
         button(bar, "Cancel", self.destroy).pack(side="right", padx=8)
+        button(bar, "Advanced…", self._advanced, kind="ghost").pack(side="left")
 
     def _section(self, title):
         f = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
@@ -1650,11 +1657,19 @@ class SettingsDialog(tk.Toplevel):
         self._set_hotkey(self._recording, combo_from_event(e))
         return "break"
 
+    def _advanced(self):
+        dlg = AdvancedDialog(self, self.cfg)
+        self.wait_window(dlg)
+        if dlg.saved:
+            self.saved = True                    # saved straight away; the main Save isn't needed for these
+
     def _collect(self) -> Optional[dict]:
         st = {"keys": {k: v.get().strip() for k, v in self.key_vars.items()},
               "sound_alerts": bool(self.sound.get()),
               "key_method": next(k for k, v in core.KEY_METHODS.items() if v == self.method_var.get())}
         st.update(self.hk_vals)
+        for key, *_ in core.ADVANCED:                     # keep the Advanced values as they are
+            st[key] = core.get_settings(self.cfg)[key]
         for key, v in self.num_vars.items():
             try:
                 st[key] = int(v.get().strip())
@@ -1720,6 +1735,65 @@ class SettingsDialog(tk.Toplevel):
             return
         self.cfg["settings"] = st
         core.save_config(self.cfg)
+        self.saved = True
+        self.destroy()
+
+
+class AdvancedDialog(tk.Toplevel):
+    """Every number the app uses inside, with what it does. Saved straight away."""
+
+    def __init__(self, parent, cfg: dict):
+        super().__init__(parent, bg=BG)
+        self.title(f"{core.APP} | Advanced settings")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.cfg, self.saved = cfg, False
+        st = core.get_settings(cfg)
+        tk.Label(self, text="Advanced settings", bg=BG, fg=GOLD, font=TITLE_FONT).pack(anchor="w", padx=20, pady=(16, 0))
+        tk.Label(self, text="The numbers the app uses inside. The defaults work for most setups; change one at a time "
+                 "and check in Test mode.", bg=BG, fg=MUTED, font=SMALL, wraplength=760, justify="left").pack(anchor="w", padx=20)
+        box = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        box.pack(fill="x", padx=20, pady=12)
+        self.vars = {}
+        for key, label, help_, default, lo, hi, _g, _f in core.ADVANCED:
+            r = tk.Frame(box, bg=PANEL)
+            r.pack(fill="x", padx=12, pady=3)
+            tk.Label(r, text=label, bg=PANEL, fg=TEXT, font=FONT, width=46, anchor="w").pack(side="left")
+            v = tk.StringVar(value=f"{st[key]:g}" if isinstance(st[key], (int, float)) else str(st[key]))
+            tk.Entry(r, textvariable=v, width=7, bg=PANEL_2, fg=TEXT, insertbackground=TEXT, relief="flat", font=FONT,
+                     justify="right", highlightthickness=1, highlightbackground=BORDER,
+                     highlightcolor=GOLD).pack(side="left", ipady=2)
+            tk.Label(r, text=f"default {default:g}" + (f" · {help_}" if help_ else ""), bg=PANEL, fg=MUTED, font=SMALL,
+                     wraplength=330, justify="left").pack(side="left", padx=10)
+            self.vars[key] = v
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill="x", padx=20, pady=(0, 16))
+        self.err = tk.Label(bar, text="", bg=BG, fg=RED, font=SMALL, justify="left")
+        self.err.pack(side="left")
+        button(bar, "Save", self._save, kind="primary").pack(side="right")
+        button(bar, "Cancel", self.destroy, kind="ghost").pack(side="right", padx=8)
+        button(bar, "Reset to defaults", self._reset).pack(side="right", padx=8)
+        self.grab_set()
+
+    def _reset(self):
+        for key, _l, _h, default, *_ in core.ADVANCED:
+            self.vars[key].set(f"{default:g}")
+
+    def _save(self):
+        st = core.get_settings(self.cfg)
+        for key, label, _h, default, lo, hi, *_ in core.ADVANCED:
+            try:
+                v = float(self.vars[key].get().strip())
+            except ValueError:
+                self.err.config(text=f"{label}: enter a number")
+                return
+            if not lo <= v <= hi:
+                self.err.config(text=f"{label} must be {lo:g}-{hi:g}")
+                return
+            st[key] = int(v) if v == int(v) and isinstance(default, int) else v
+        self.cfg.setdefault("settings", {}).update({k: st[k] for k, *_ in core.ADVANCED})
+        core.save_config(self.cfg)
+        core.apply_advanced(core.get_settings(self.cfg))
         self.saved = True
         self.destroy()
 

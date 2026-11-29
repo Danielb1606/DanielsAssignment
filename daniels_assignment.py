@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -76,6 +76,7 @@ HIDDEN_POLLS_FOR_AREA_CHANGE = 2     # belt hidden this many checks = area chang
 TRIGGER_TAG = 1000       # queue ids >= this are trigger presses, not flasks
 PAUSE_DIM = 0.8          # belt this much darker than calibration = your program is paused
 CHANGE_MIN = 6.0                     # avg grey-level change that counts as "the press did something"
+STRIP_WAIT = 1.5                     # after a press, wait this long for the timer strip to show up
 
 # Everything above can be changed in the app's Settings panel; these are the defaults.
 DEFAULT_SETTINGS = {
@@ -95,6 +96,52 @@ DEFAULT_SETTINGS = {
     "hotkey_pause": "f8",
     "hotkey_town": "f9",
 }
+# Every number the app uses inside, adjustable under Settings -> Advanced.
+# (setting key, label, help, default, min, max, module variable, factor from setting to variable)
+ADVANCED = [
+    ("strip_wait_ms", "After a press, wait for its timer strip (ms)",
+     "A flask that waits until its effect is nearly over isn't pressed again in this time, so the strip can appear.",
+     1500, 0, 10000, "STRIP_WAIT", 0.001),
+    ("quicksilver_grace_ms", "Count a just-pressed quicksilver as running for (ms)",
+     "Stops the next quicksilver being pressed before the first one's strip shows.", 500, 0, 5000, "ACTIVATION_GRACE", 0.001),
+    ("full_top_band_pct", "Top part of the liquid that decides FULL (%)",
+     "Only this top slice of the pink area is checked.", 15, 2, 60, "TOP_BAND_FRAC", 0.01),
+    ("full_match_pct", "Liquid still there for FULL (%)",
+     "How much of that top slice must still be liquid.", 60, 5, 100, "FULL_MATCH_MIN", 0.01),
+    ("visible_match_pct", "Shape match to count a flask as visible (%)",
+     "Lower if a flask shows NOT VISIBLE when it is on screen.", 45, 5, 95, "VISIBLE_CORR_MIN", 0.01),
+    ("strip_colour_tolerance", "Timer strip colour tolerance (0-255)",
+     "Higher = more shades count as the strip.", 40, 1, 255, "BAR_RGB_TOL", 1),
+    ("strip_min_pixels", "Strip pixels needed to count as running",
+     "Fewer = the strip counts as running sooner.", 4, 1, 500, "BAR_MIN_PIXELS", 1),
+    ("pause_dim_pct", "Program paused when the belt is darker than (%)",
+     "Of its normal brightness. Lower if pausing is detected by mistake.", 80, 10, 99, "PAUSE_DIM", 0.01),
+    ("press_change_min", "Change that proves a press worked",
+     "How much the flask must visibly change after a press. Lower if town mode turns on by mistake.",
+     6.0, 0.5, 60, "CHANGE_MIN", 1),
+    ("loading_hidden_checks", "Checks with the belt hidden = loading screen",
+     "Used to leave town mode.", 2, 1, 40, "HIDDEN_POLLS_FOR_AREA_CHANGE", 1),
+    ("min_colour_strength", "Ignore greyish pixels below this colour strength (0-255)",
+     "Keeps grey glass out of the liquid.", 55, 0, 255, "SAT_FLOOR", 1),
+    ("min_brightness", "Ignore pixels darker than (0-255)",
+     "Keeps near-black out of the liquid.", 30, 0, 255, "VAL_FLOOR", 1),
+    ("auto_reuse_match_pct", "Auto-find reuses a saved flask that matches at least (%)",
+     "", 80, 30, 99, "AUTO_PREV_MIN", 0.01),
+]
+DEFAULT_SETTINGS.update({key: default for key, _l, _h, default, _lo, _hi, _g, _f in ADVANCED})
+
+
+def apply_advanced(st: dict) -> None:
+    """Put the Advanced settings into effect."""
+    g = globals()
+    for key, _l, _h, default, lo, hi, name, factor in ADVANCED:
+        try:
+            v = min(hi, max(lo, float(st.get(key, default))))
+        except (TypeError, ValueError):
+            v = default
+        g[name] = int(v) if factor == 1 and isinstance(default, int) else v * factor
+
+
 HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Leave town mode"}
 MODIFIERS = ("ctrl", "alt", "shift")
 
@@ -149,12 +196,20 @@ def get_settings(cfg: dict) -> dict:
             out[k] = normalize_hotkey(v)
         elif k in out:
             out[k] = v
+    apply_advanced(out)
     return out
 
 
 def validate_settings(st: dict) -> List[str]:
     """Problems with a settings dict (empty list = OK)."""
     errs = []
+    for key, label, _h, default, lo, hi, _g, _f in ADVANCED:
+        try:
+            v = float(st.get(key, default))
+            if not lo <= v <= hi:
+                errs.append(f"{label} must be {lo:g}-{hi:g}.")
+        except (TypeError, ValueError):
+            errs.append(f"{label} must be a number.")
     keys = st["keys"]
     for slot in "12345":
         k = str(keys.get(slot, "")).strip()
@@ -162,12 +217,12 @@ def validate_settings(st: dict) -> List[str]:
             errs.append(f"Flask {slot} key must be a single key (e.g. 1 or q).")
     if len({str(keys.get(s, "")).lower() for s in "12345"}) < 5:
         errs.append("Each flask needs a different key.")
-    if not 1 <= st["checks_per_second"] <= 20:
-        errs.append("Checks per second must be between 1 and 20.")
+    if not 1 <= st["checks_per_second"] <= 60:
+        errs.append("Checks per second must be between 1 and 60.")
     if not 0 <= st["delay_min_ms"] <= st["delay_max_ms"] <= 5000:
         errs.append("Press delay: min must be ≤ max (0-5000 ms).")
-    if not 5 <= st["key_hold_min_ms"] <= st["key_hold_max_ms"] <= 1000:
-        errs.append("Key hold: min must be ≤ max (5-1000 ms).")
+    if not 1 <= st["key_hold_min_ms"] <= st["key_hold_max_ms"] <= 1000:
+        errs.append("Key hold: min must be ≤ max (1-1000 ms).")
     hks = [normalize_hotkey(st.get(k, "")) for k in HOTKEY_NAMES]
     used = [h for h in hks if h]
     if len(used) != len(set(used)):
@@ -180,8 +235,8 @@ def validate_settings(st: dict) -> List[str]:
         errs.append("Unknown key sending method.")
     if not 0 <= st["refire_cooldown_ms"] <= 10000:
         errs.append("Cooldown must be 0-10000 ms.")
-    if not 300 <= st["verify_ms"] <= 10000:
-        errs.append("Effect check window must be 300-10000 ms.")
+    if not 100 <= st["verify_ms"] <= 10000:
+        errs.append("Effect check window must be 100-10000 ms.")
     if not 0 <= st.get("town_retry_secs", 3) <= 120:
         errs.append("Town retry must be 0-120 seconds (0 = off).")
     if not 1 <= st["fails_for_town"] <= 10:
@@ -216,6 +271,7 @@ def slot_options(cfg: Optional[dict]) -> Dict[int, dict]:
         if g and g.get("box"):
             o["globe_below"] = float(g.get("below", GLOBE_BELOW))
             o["globe_again"] = float(g.get("again_ms", GLOBE_AGAIN_MS)) / 1000.0
+            o["globe_again_max"] = max(o["globe_again"], float(g.get("again_max_ms", g.get("again_ms", GLOBE_AGAIN_MS))) / 1000.0)
         if sc.get("use_while_running"):
             o["use_while_running"] = True             # may be pressed even while its timer strip is showing
         out[int(sc["slot"])] = o
@@ -1075,6 +1131,8 @@ class FlaskController:
         self.refresh_below: Dict[int, float] = dict(refresh_below or {})
         self.slot_opts: Dict[int, dict] = dict(slot_opts or {})
         self.last_globe_press: Dict[int, float] = {}
+        self.globe_streak: set = set()                     # flasks whose globe has been low since their last press
+        self.globe_repeat: set = set()                     # queued presses that are globe repeats
         self.triggers = [t for t in (triggers or []) if t.get("enabled", True)]
         self.read_triggers = read_triggers
         self.press_key = press_key or (lambda combo: False)
@@ -1118,7 +1176,7 @@ class FlaskController:
             self.belt_hidden_in_town = False
             self.probe_slot = None
             self.last_probe = self.clock()
-            self.queue.clear(); self.queued.clear(); self.verify.clear()
+            self.queue.clear(); self.queued.clear(); self.globe_repeat.clear(); self.verify.clear()
             self.log(f"TOWN MODE ON  - {why}. Not pressing flasks until the next loading screen.")
             self.on_town(True)
 
@@ -1142,7 +1200,7 @@ class FlaskController:
             self.hidden_streak += 1
             if self.town_mode and self.hidden_streak >= HIDDEN_POLLS_FOR_AREA_CHANGE:
                 self.belt_hidden_in_town = True
-            self.queue.clear(); self.queued.clear()
+            self.queue.clear(); self.queued.clear(); self.globe_repeat.clear()
             return
         self.hidden_streak = 0
         if self.town_mode and self.belt_hidden_in_town:
@@ -1155,7 +1213,7 @@ class FlaskController:
             self.program_paused = dim
             self.log("Your program looks paused - waiting." if dim else "Your program is running again - resuming.")
         if dim:
-            self.queue.clear(); self.queued.clear(); self.verify.clear()
+            self.queue.clear(); self.queued.clear(); self.globe_repeat.clear(); self.verify.clear()
             self.before.clear()
             self.prev_full = {k: v.full for k, v in r.items()}
             return
@@ -1238,20 +1296,34 @@ class FlaskController:
             low = (not rd.active) or rd.remaining * 100 < self.refresh_below.get(slot, 10) \
                 or self.slot_opts.get(slot, {}).get("use_while_running", False)
             if (rd.visible and rd.full and low and self._can_schedule(slot, now)
-                    and now - self.last_press.get(slot, -1e9) >= ACTIVATION_GRACE + 1.0):
+                    and now - self.last_press.get(slot, -1e9) >= STRIP_WAIT):
                 self._schedule(slot, now)
-        # globe link: also press a flask whenever its globe drops below the chosen %
+        # globe link: also press a flask whenever its globe drops below the chosen %.
+        # The first press waits the normal random delay; while the globe stays low, each next press is
+        # timed exactly from the previous one (your 'press again after' range), not from the next check.
         for slot, o in self.slot_opts.items():
             if "globe_below" not in o or self.kinds.get(slot) == "off" or slot not in r:
                 continue
             rd = r[slot]
-            if (rd.visible and rd.globe is not None and rd.globe < o["globe_below"]
-                    and not self._still_running(slot, rd, now)
-                    and slot not in self.queued
-                    and now - self.last_press.get(slot, -1e9) >= o["globe_again"]     # your 'press again after'
-                    and now - self.last_globe_press.get(slot, -1e9) >= o["globe_again"]):
+            if not (rd.visible and rd.globe is not None and rd.globe < o["globe_below"]):
+                self.globe_streak.discard(slot)
+                continue
+            if slot in self.queued or self._still_running(slot, rd, now):
+                continue
+            gap = self.rng.uniform(o["globe_again"], o["globe_again_max"])
+            if slot not in self.globe_streak:
+                if now - self.last_press.get(slot, -1e9) >= o["globe_again"]:
+                    self.globe_streak.add(slot)
+                    self.last_globe_press[slot] = now
+                    self._schedule(slot, now, f"globe at {rd.globe:.0f}% (below {o['globe_below']:g}%)")
+                continue
+            fire = self.last_press.get(slot, now) + gap
+            if fire - now <= self.poll_interval:              # due before the next check: queue it at the exact time
+                fire = max(fire, now)
+                heapq.heappush(self.queue, _Pending(fire, slot))
+                self.queued.add(slot)
                 self.last_globe_press[slot] = now
-                self._schedule(slot, now, f"globe at {rd.globe:.0f}% (below {o['globe_below']:g}%)")
+                self.log(f"[{now:8.3f}] slot {slot} globe still low ({rd.globe:.0f}%) -> press at +{(fire - now) * 1000:.0f} ms")
 
     def _still_running(self, slot: int, rd: SlotReading, now: float) -> bool:
         """A flask whose effect still has at least its 'use again below' % left (10% by
@@ -1261,7 +1333,7 @@ class FlaskController:
             return False                                   # you allowed this flask to be used while running
         if self.kinds.get(slot) not in BAR_KINDS:
             return False                                   # no timer strip to wait for
-        if now - self.last_press.get(slot, -1e9) < ACTIVATION_GRACE + 1.0:
+        if now - self.last_press.get(slot, -1e9) < STRIP_WAIT:
             return True                                    # its strip hasn't shown up yet: no double press
         return bool(rd.active) and rd.remaining * 100 >= self.refresh_below.get(slot, UTILITY_REFRESH_BELOW)
 
@@ -1355,8 +1427,20 @@ class FlaskController:
                 if self.press_key(t["key"]):
                     self.log(f"[{now:8.3f}] {t['name']}: pressed {hotkey_label(t['key'])}")
                 continue
+            if p.slot in self.globe_repeat:
+                self.globe_repeat.discard(p.slot)
+                prev = self.last.get(p.slot)
+                if p.slot not in self.globe_streak or (prev is not None and self._still_running(p.slot, prev, now)):
+                    continue                                  # the globe recovered (or it's running): skip this one
             if self.press(p.slot):
                 self.last_press[p.slot] = now
+                o = self.slot_opts.get(p.slot, {})
+                if p.slot in self.globe_streak and "globe_below" in o:
+                    # plan the next press now, exactly your 'press again after' from this one
+                    nxt = now + self.rng.uniform(o["globe_again"], o["globe_again_max"])
+                    heapq.heappush(self.queue, _Pending(nxt, p.slot))
+                    self.queued.add(p.slot)
+                    self.globe_repeat.add(p.slot)
                 self.verify[p.slot] = now + self.verify_window
                 prev = self.last.get(p.slot)
                 self.before[p.slot] = prev.sig if prev is not None else None

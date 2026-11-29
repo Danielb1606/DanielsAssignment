@@ -20,6 +20,11 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   until its strip appears. Only works for flasks with a timer strip box (quicksilver/utility).
   Per flask Dan can override it: Settings for flask N -> While it's running -> "Can be used even while it's
   running" (`use_while_running`); the ~1.5 s after-press guard still applies (no double presses).
+- Dan's rule: EVERYTHING should be customizable. Every internal number lives in ADVANCED (Settings -> Advanced…,
+  saved in settings, applied via apply_advanced on get_settings). Add new tunables there, never as fixed constants.
+- Globe repeats: first press waits the flask's random delay; each next press is queued at the moment the previous
+  one fires, exactly a random 'press again after' min-max later (again_ms / again_max_ms), skipped if the globe
+  recovered. So 0.2 s really means 0.2 s.
 - Globe 'press again after' is the real minimum gap for globe presses (no verify wait, no main cooldown); the
   1.5 s after-press guard only applies to strip flasks in 'wait' mode. Real gap = setting + check spacing
   (1/checks_per_second) + the flask's random delay.

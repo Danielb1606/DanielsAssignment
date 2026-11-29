@@ -512,7 +512,7 @@ p1 = [t for t, k in gs.presses if k == 1]
 assert p1, "flask 1 should be pressed when the globe is low"
 assert 0.4 <= p1[0] - t0 <= 0.45 + 0.3, (p1, t0)                   # its own 400-450 ms delay (+ one check)
 assert all(b - a >= 2.0 - 0.06 for a, b in zip(p1, p1[1:])), p1    # again only every 2 s (± the random delay) while still low
-d = [float(l.split("in ")[1].split(" ms")[0]) for l in glog if "slot 1 globe" in l]
+d = [float(l.split("press in ")[1].split(" ms")[0]) for l in glog if "slot 1 globe" in l and "press in " in l]
 assert d and all(400 <= x <= 450 for x in d), d
 print(f"globe: flask 1 pressed at {p1} (globe 30% < 40%), delays {d} - ok")
 
@@ -604,5 +604,26 @@ gc = da.FlaskController(gs.read, gs.press, clock=gs.now, sleep=gs.sleep, rng=ran
 gc.run(4)
 p1 = [t for t, k in gs.presses if k == 1]
 gaps = [round(b - a, 2) for a, b in zip(p1, p1[1:])]
-assert len(p1) >= 6 and max(gaps) < 0.7, (p1, gaps)
-print(f"globe 'press again after 0.2 s': {len(p1)} presses in 4 s, gaps {min(gaps)}-{max(gaps)} s - ok")
+assert len(p1) >= 12 and all(0.19 <= g <= 0.26 for g in gaps[1:]), (p1, gaps)
+print(f"globe 'press again after 0.2 s': {len(p1)} presses in 4 s, gaps {min(gaps[1:])}-{max(gaps[1:])} s - ok")
+
+# a repeat range: random gap between min and max
+gs = GlobeSim(); gs.globe = 30.0
+s1["globe"].update(again_ms=300, again_max_ms=500)
+gc = da.FlaskController(gs.read, gs.press, clock=gs.now, sleep=gs.sleep, rng=random.Random(6), log=lambda m: None,
+                        **da.controller_options(cfg))
+gc.run(5)
+p1 = [t for t, k in gs.presses if k == 1]
+gaps = [round(b - a, 2) for a, b in zip(p1, p1[1:])]
+assert all(0.29 <= g <= 0.51 for g in gaps[1:]) and len(set(gaps)) > 2, gaps
+print(f"globe repeat range 0.3-0.5 s: gaps {gaps[1:6]} - ok")
+
+# advanced settings change the app's inside numbers, and defaults match what it always used
+st = da.get_settings(da.default_config())
+assert da.STRIP_WAIT == 1.5 and da.FULL_MATCH_MIN == 0.6 and da.BAR_MIN_PIXELS == 4 and da.CHANGE_MIN == 6.0
+c2 = da.default_config(); c2["settings"] = {"strip_wait_ms": 800, "full_match_pct": 50}
+da.get_settings(c2)
+assert da.STRIP_WAIT == 0.8 and da.FULL_MATCH_MIN == 0.5
+assert da.validate_settings({**da.get_settings(c2), "strip_wait_ms": -5})
+da.get_settings(da.default_config())
+print("advanced settings apply and validate - ok")
