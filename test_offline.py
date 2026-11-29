@@ -627,3 +627,12 @@ assert da.STRIP_WAIT == 0.8 and da.FULL_MATCH_MIN == 0.5
 assert da.validate_settings({**da.get_settings(c2), "strip_wait_ms": -5})
 da.get_settings(da.default_config())
 print("advanced settings apply and validate - ok")
+
+# ---- verify_ms 0 = presses aren't checked, so no town mode from them ----
+st0 = dict(da.DEFAULT_SETTINGS); st0["verify_ms"] = 0
+assert not [e for e in da.validate_settings(st0) if "Effect check" in e]
+sim0 = Sim(); sim0.presses = []; sim0.town = True
+c0 = da.FlaskController(sim0.read, sim0.press, clock=sim0.now, sleep=sim0.sleep, rng=random.Random(2), log=lambda m: None, settings=st0)
+c0.run(8)
+assert not c0.town_mode and not c0.verify
+print("verify 0 = presses not checked, no town mode - ok")

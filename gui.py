@@ -1529,7 +1529,8 @@ class SettingsDialog(tk.Toplevel):
         ("key_hold_max_ms", "Key hold - max (ms)", ""),
         ("refire_cooldown_ms", "Same-flask cooldown (ms)", "Minimum gap between presses of one flask."),
         ("fails_for_town", "Presses with no effect before town mode", "Lower = pauses sooner in town."),
-        ("verify_ms", "Time allowed for a press to work (ms)", "Raise this if town mode turns on by mistake."),
+        ("verify_ms", "Time allowed for a press to work (ms)",
+         "0 = don't check presses. Shorter than one check (1000 / checks per second) makes town mode turn on by mistake."),
         ("town_retry_secs", "In town mode, retry a quicksilver every (s)", "0 = off: wait for a loading screen instead."),
     ]
 

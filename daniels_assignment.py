@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -235,8 +235,8 @@ def validate_settings(st: dict) -> List[str]:
         errs.append("Unknown key sending method.")
     if not 0 <= st["refire_cooldown_ms"] <= 10000:
         errs.append("Cooldown must be 0-10000 ms.")
-    if not 100 <= st["verify_ms"] <= 10000:
-        errs.append("Effect check window must be 100-10000 ms.")
+    if not 0 <= st["verify_ms"] <= 10000:
+        errs.append("Effect check window must be 0-10000 ms (0 = don't check presses).")
     if not 0 <= st.get("town_retry_secs", 3) <= 120:
         errs.append("Town retry must be 0-120 seconds (0 = off).")
     if not 1 <= st["fails_for_town"] <= 10:
@@ -1441,7 +1441,10 @@ class FlaskController:
                     heapq.heappush(self.queue, _Pending(nxt, p.slot))
                     self.queued.add(p.slot)
                     self.globe_repeat.add(p.slot)
-                self.verify[p.slot] = now + self.verify_window
+                if self.verify_window > 0:                   # 0 = presses aren't checked (no town mode from them)
+                    self.verify[p.slot] = now + self.verify_window
+                else:
+                    self.wait_refill.add(p.slot)             # still: don't use it again until it has emptied
                 prev = self.last.get(p.slot)
                 self.before[p.slot] = prev.sig if prev is not None else None
                 self.log(f"[{now:8.3f}] pressed {p.slot}")
