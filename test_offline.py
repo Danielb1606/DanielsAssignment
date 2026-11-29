@@ -636,3 +636,21 @@ c0 = da.FlaskController(sim0.read, sim0.press, clock=sim0.now, sleep=sim0.sleep,
 c0.run(8)
 assert not c0.town_mode and not c0.verify
 print("verify 0 = presses not checked, no town mode - ok")
+
+# ---- globe-linked flasks are pressed whatever the flask itself reads (empty, not visible, used) ----
+class EmptySim(GlobeSim):
+    def read(s):
+        out = super().read()
+        out[1] = da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0)   # flask 1 empty / unrecognisable
+        out[1].globe = s.globe
+        return out
+es = EmptySim(); es.globe = 20.0
+cfg = da.default_config(); s1 = da.slot_cfg(cfg, 1); s1["kind"] = "mana"
+s1["globe"] = {"box": [0, 0, 10, 10], "below": 50, "again_ms": 300}
+ec = da.FlaskController(es.read, es.press, clock=es.now, sleep=es.sleep, rng=random.Random(3), log=lambda m: None,
+                        **da.controller_options(cfg))
+ec.run(4)
+p1 = [t for t, k in es.presses if k == 1]
+assert len(p1) >= 5, p1
+assert not ec.town_mode and 1 not in ec.failed_slots
+print(f"globe-linked flask pressed {len(p1)} times while it reads empty, no town mode - ok")

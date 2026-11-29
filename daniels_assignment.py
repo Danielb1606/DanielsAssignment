@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.2"
+__version__ = "1.9.3"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1305,7 +1305,10 @@ class FlaskController:
             if "globe_below" not in o or self.kinds.get(slot) == "off" or slot not in r:
                 continue
             rd = r[slot]
-            if not (rd.visible and rd.globe is not None and rd.globe < o["globe_below"]):
+            # Only the globe decides. How much is left in the flask (full, half, empty - even if an
+            # empty flask no longer looks like its calibration picture) doesn't stop a globe press;
+            # the belt being on screen at all was already checked above.
+            if not (rd.globe is not None and rd.globe < o["globe_below"]):
                 self.globe_streak.discard(slot)
                 continue
             if slot in self.queued or self._still_running(slot, rd, now):
@@ -1441,7 +1444,9 @@ class FlaskController:
                     heapq.heappush(self.queue, _Pending(nxt, p.slot))
                     self.queued.add(p.slot)
                     self.globe_repeat.add(p.slot)
-                if self.verify_window > 0:                   # 0 = presses aren't checked (no town mode from them)
+                if p.slot in self.globe_streak:
+                    pass                                     # globe press: the flask may well be empty - not a failed press
+                elif self.verify_window > 0:                 # 0 = presses aren't checked (no town mode from them)
                     self.verify[p.slot] = now + self.verify_window
                 else:
                     self.wait_refill.add(p.slot)             # still: don't use it again until it has emptied
