@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.8"
+__version__ = "1.9.9"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -639,6 +639,22 @@ def _seed(hsv: np.ndarray, x: int, y: int) -> Tuple[int, float, float]:
     return hue, float(np.median(patch[:, 1])), float(np.median(patch[:, 2]))
 
 
+def seeds_from_area(hsv: np.ndarray, mask: np.ndarray, n: int = 3) -> List[Tuple[int, float, float]]:
+    """Liquid colours taken from an area you painted in by hand (used when no colour was clicked):
+    a few seeds from its darker to brighter coloured pixels, so shading still counts."""
+    px = hsv[mask]
+    px = px[(px[:, 1] >= SAT_FLOOR) & (px[:, 2] >= VAL_FLOOR)] if len(px) else px
+    if not len(px):
+        return []
+    px = px[np.argsort(px[:, 2])]
+    out = []
+    for part in np.array_split(px.astype(float), min(n, len(px))):
+        ang = part[:, 0] * (2 * np.pi / 180)
+        hue = int(round((np.arctan2(np.sin(ang).mean(), np.cos(ang).mean()) % (2 * np.pi)) * 180 / (2 * np.pi))) % 180
+        out.append((hue, float(np.median(part[:, 1])), float(np.median(part[:, 2]))))
+    return out
+
+
 def colour_match(hsv: np.ndarray, seeds: List[Tuple[int, float, float]], similarity: float) -> np.ndarray:
     """Pixels whose colour is close enough to any clicked liquid colour.
     Higher similarity = wider hue range and darker/paler shades allowed,
@@ -731,6 +747,11 @@ class SlotModel:
         ref_hsv = cv2.cvtColor(ref_bgr, cv2.COLOR_BGR2HSV)
         self.seeds = [_seed(ref_hsv, x, y) for x, y in pts]
         self.mask = apply_edits(liquid_selection(ref_bgr, pts, similarity, mode), edits)
+        if not self.seeds and self.mask.any():      # area painted in by hand, no colour clicked
+            self.seeds = seeds_from_area(ref_hsv, self.mask)
+            liquid = self.mask & colour_match(ref_hsv, self.seeds, similarity)   # leave out painted rim/glass
+            if liquid.sum() >= 0.5 * self.mask.sum():
+                self.mask = liquid
         if not self.mask.any():
             self.problems.append("no liquid found where you clicked - click on the liquid itself")
 
@@ -862,6 +883,11 @@ class TriggerModel:
         self.seeds = [_seed(hsv, x, y) for x, y in pts]
         self.similarity = similarity
         self.mask = apply_edits(liquid_selection(ref_bgr, pts, similarity, mode), edits)
+        if not self.seeds and self.mask.any():      # area painted in by hand, no colour clicked
+            self.seeds = seeds_from_area(hsv, self.mask)
+            liquid = self.mask & colour_match(hsv, self.seeds, similarity)   # leave out painted rim/glass
+            if liquid.sum() >= 0.5 * self.mask.sum():
+                self.mask = liquid
 
     def coverage(self, crop_bgr: np.ndarray) -> Optional[float]:
         if not self.mask.any():

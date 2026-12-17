@@ -49,6 +49,9 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   Off = town mode only by hand.
 - Hold reasons (1.9.4): `hold_reason` says why nothing is pressed (town mode, F8, belt not seen, program dimmed);
   logged once, and a low trigger's card shows it ("LOW 37% · town mode (F9)").
+- Painted-only areas (1.9.9): if no colour was clicked (liquid_points empty, area made with Paint/Box in), the
+  colours come from the painted pixels (`seeds_from_area`, dark->bright seeds) and painted rim/glass that doesn't
+  match is left out. Before, such a trigger read 0% forever (Dan's Life trigger).
 - Triggers work on their own (1.9.8): uncalibrated flasks are skipped (blank reading, `calibrated=False`, never
   pressed by their own rules, ignored by the belt check). Start/Test need at least one flask OR one trigger set up.
 - Belt check (1.9.7): fewer than `belt_min_flasks` (Advanced, default 3) flasks recognised = belt hidden -> flasks

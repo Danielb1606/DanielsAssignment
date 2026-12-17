@@ -731,3 +731,13 @@ oc = da.FlaskController(ot.read, ot.press, clock=ot.now, sleep=ot.sleep, rng=ran
 oc.run(4)
 assert okeys.count("3") >= 2 and not ot.presses and not any("belt" in m for m in olog), (okeys, ot.presses, olog)
 print("no flasks calibrated: trigger still presses, no 'belt not seen' - ok")
+
+# ---- an area painted in by hand with no colour clicked still reads (takes its colour from the painting) ----
+pimg = np.zeros((100, 30, 3), np.uint8); pimg[:] = (30, 30, 30); pimg[10:95, 5:25] = (40, 30, 170)   # red liquid
+pimg[0:10] = (120, 120, 120)                                                                    # grey rim
+pe = np.zeros((100, 30), np.uint8); pe[2:95, 10:20] = 1                                          # painted strip incl. rim
+pm = da.TriggerModel(pimg, [], 55, "shape", pe)
+assert pm.seeds and round(pm.coverage(pimg)) == 100, (pm.seeds, pm.coverage(pimg))
+plow = pimg.copy(); plow[10:60] = (30, 30, 30)
+assert 35 <= pm.coverage(plow) <= 60, pm.coverage(plow)
+print(f"painted-only trigger: full {pm.coverage(pimg):.0f}%, half {pm.coverage(plow):.0f}% - ok")
