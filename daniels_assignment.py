@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.6"
+__version__ = "1.9.7"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -73,6 +73,7 @@ REFIRE_COOLDOWN = 0.5                # min gap between presses of the same slot
 VERIFY_WINDOW = 1.2                  # time for a press to show an effect
 FAILS_FOR_TOWN = 2                   # presses with no effect before town mode
 HIDDEN_POLLS_FOR_AREA_CHANGE = 2     # belt hidden this many checks = area change
+BELT_MIN_SEEN = 3        # fewer flasks than this recognised = belt hidden (loading screen)
 TRIGGER_TAG = 1000       # queue ids >= this are trigger presses, not flasks
 PAUSE_DIM = 0.8          # belt this much darker than calibration = your program is paused
 CHANGE_MIN = 6.0                     # avg grey-level change that counts as "the press did something"
@@ -90,7 +91,8 @@ DEFAULT_SETTINGS = {
     "refire_cooldown_ms": 500,
     "verify_ms": 1200,
     "fails_for_town": 2,
-    "auto_town": True,        # town mode may turn on by itself when quicksilvers stop working
+    "auto_town": True,
+    "triggers_need_belt": False,  # off: triggers keep pressing even when the flask belt isn't recognised        # town mode may turn on by itself when quicksilvers stop working
     "town_retry_secs": 0,     # off: town mode ends at the next loading screen (or F9 / using a flask)
     "sound_alerts": True,
     "hotkey_toggle": "f7",
@@ -126,6 +128,9 @@ ADVANCED = [
      "Keeps grey glass out of the liquid.", 55, 0, 255, "SAT_FLOOR", 1),
     ("min_brightness", "Ignore pixels darker than (0-255)",
      "Keeps near-black out of the liquid.", 30, 0, 255, "VAL_FLOOR", 1),
+    ("belt_min_flasks", "Flasks that must be recognised to count the belt as on screen",
+     "Fewer = loading screen: flasks aren't pressed. Lower it if 'belt not seen' shows while you're playing.",
+     3, 1, 5, "BELT_MIN_SEEN", 1),
     ("auto_reuse_match_pct", "Auto-find reuses a saved flask that matches at least (%)",
      "", 80, 30, 99, "AUTO_PREV_MIN", 0.01),
 ]
@@ -607,6 +612,7 @@ class SlotReading:
     brightness: float = 1.0            # frame brightness vs. the calibration picture (pause = dimmer)
     remaining: float = 0.0             # share of the timer strip still showing (0 = not running, 1 = just used)
     globe: Optional[float] = None      # % of the linked globe's colour showing (None = no globe linked)
+    match: float = 1.0                 # how well the flask's outline matches its calibration picture (0-1)
 
 
 DEFAULT_SIMILARITY = 55   # calibration slider default (1-100)
@@ -803,7 +809,8 @@ class SlotModel:
         fill = float((frac[valid] >= 0.5).mean()) if valid.any() else 0.0
 
         gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
-        visible = self.shape_match(gray) >= VISIBLE_CORR_MIN
+        match = self.shape_match(gray)
+        visible = match >= VISIBLE_CORR_MIN
 
         active = False
         remaining = 0.0
@@ -829,7 +836,7 @@ class SlotModel:
         if self.ref_bright > 1 and self.bright_mask.any():
             brightness = float(gray[self.bright_mask].mean()) / self.ref_bright
         return SlotReading(visible, full and visible, active and visible, fill, top_match, sig, brightness,
-                           remaining if visible else 0.0)
+                           remaining if visible else 0.0, match=match)
 
 
 def slot_points(s: dict) -> List[Tuple[int, int]]:
@@ -1144,7 +1151,8 @@ class FlaskController:
         self.cooldown = st["refire_cooldown_ms"] / 1000.0
         self.verify_window = st["verify_ms"] / 1000.0
         self.fails_for_town = int(st["fails_for_town"])
-        self.auto_town = bool(st.get("auto_town", True))   # can be switched while running
+        self.auto_town = bool(st.get("auto_town", True))
+        self.triggers_need_belt = bool(st.get("triggers_need_belt", False))   # can be switched while running
         self.town_retry = float(st.get("town_retry_secs", 0))
         self.program_paused = False      # your program is paused (belt dimmed)
         self.hold_reason = ""            # why nothing is pressed right now ("" = pressing normally)
@@ -1224,12 +1232,20 @@ class FlaskController:
             self._hold("can't read your program's window")
             return
 
-        if sum(x.visible for x in r.values()) < 3:
-            self._hold("the flask belt isn't on screen (loading screen, or a flask needs recalibrating)")
+        if sum(x.visible for x in r.values()) < min(BELT_MIN_SEEN, len(r)):
+            missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(r.items()) if not x.visible)
+            self._hold(f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "
+                       f"or recalibrate them (or lower 'Shape match to count a flask as visible' in Advanced)")
             self.hidden_streak += 1
             if self.town_mode and self.hidden_streak >= HIDDEN_POLLS_FOR_AREA_CHANGE:
                 self.belt_hidden_in_town = True
-            self.queue.clear(); self.queued.clear(); self.globe_repeat.clear()
+            # flasks wait; triggers have their own picture and keep going unless you chose otherwise
+            self.queue = [p for p in self.queue if p.slot >= TRIGGER_TAG]
+            heapq.heapify(self.queue)
+            self.queued = {q for q in self.queued if q >= TRIGGER_TAG}
+            self.globe_repeat.clear()
+            if not (self.triggers_need_belt or self.paused or self.town_mode):
+                self._run_triggers(now)
             return
         self.hidden_streak = 0
         if self.town_mode and self.belt_hidden_in_town:

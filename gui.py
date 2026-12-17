@@ -1464,6 +1464,8 @@ class TriggerRow(tk.Frame):
             for pct in (trig["fire_below"], trig["rearm_above"]):
                 self.bar.create_line(260 * pct / 100.0, 0, 260 * pct / 100.0, 12, fill=TEXT)
             low = value < trig["fire_below"]
+            if hold and "belt" in hold and not getattr(self.app.engine.controller, "triggers_need_belt", False):
+                hold = ""                                        # triggers don't wait for the belt
             if low and hold and not testing:
                 short = next((v for k, v in (("town", "town mode (F9)"), ("F8", "paused (F8)"), ("belt", "belt not seen"),
                                              ("dimmed", "program paused"), ("window", "window not read")) if k in hold), "on hold")
@@ -1593,6 +1595,10 @@ class SettingsDialog(tk.Toplevel):
         tk.Checkbutton(timing, text="Automatic town mode: turn it on by itself when quicksilvers stop working",
                        variable=self.auto_town, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
                        activeforeground=TEXT, font=FONT, highlightthickness=0).pack(anchor="w", pady=(6, 2))
+        self.trig_belt = tk.BooleanVar(value=bool(st.get("triggers_need_belt", False)))
+        tk.Checkbutton(timing, text="Triggers wait too while the flask belt isn't recognised (loading screens)",
+                       variable=self.trig_belt, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
+                       activeforeground=TEXT, font=FONT, highlightthickness=0).pack(anchor="w", pady=(0, 2))
 
         hk = self._section("Hotkeys (work while your program is focused too)")
         self.hk_vals = {k: st[k] for k in core.HOTKEY_NAMES}
@@ -1681,6 +1687,7 @@ class SettingsDialog(tk.Toplevel):
         st = {"keys": {k: v.get().strip() for k, v in self.key_vars.items()},
               "sound_alerts": bool(self.sound.get()),
               "auto_town": bool(self.auto_town.get()),
+              "triggers_need_belt": bool(self.trig_belt.get()),
               "key_method": next(k for k, v in core.KEY_METHODS.items() if v == self.method_var.get())}
         st.update(self.hk_vals)
         for key, *_ in core.ADVANCED:                     # keep the Advanced values as they are
@@ -1740,6 +1747,7 @@ class SettingsDialog(tk.Toplevel):
             v.set(str(d[key]))
         self.sound.set(d["sound_alerts"])
         self.auto_town.set(d["auto_town"])
+        self.trig_belt.set(d["triggers_need_belt"])
         self.method_var.set(core.KEY_METHODS[d["key_method"]])
         for k in core.HOTKEY_NAMES:
             self._set_hotkey(k, d[k])

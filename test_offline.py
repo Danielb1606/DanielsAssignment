@@ -693,3 +693,20 @@ cA.run(8)
 assert not cA.town_mode
 cA.toggle_town(); assert cA.town_mode; cA.toggle_town(); assert not cA.town_mode   # by hand still works
 print("automatic town mode off: never turns on by itself, button still works - ok")
+
+# ---- triggers keep pressing when the flask belt isn't recognised (e.g. empty flasks); log says which ----
+class NoBelt(GlobeSim):
+    def read(s):
+        return {k: da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.2) for k in range(1, 6)}
+nb = NoBelt(); nlog = []; nkeys = []
+nc = da.FlaskController(nb.read, nb.press, clock=nb.now, sleep=nb.sleep, rng=random.Random(1), log=nlog.append,
+                        triggers=[trig], read_triggers=lambda: {1: 4.0}, press_key=lambda k: nkeys.append(k) or True)
+nc.run(4)
+assert nkeys.count("3") >= 2 and not nb.presses, (nkeys, nb.presses)
+assert any("flasks not recognised: 1 (20% match)" in m for m in nlog), nlog
+st_b = dict(da.DEFAULT_SETTINGS); st_b["triggers_need_belt"] = True; nkeys.clear()
+nc = da.FlaskController(nb.read, nb.press, clock=nb.now, sleep=nb.sleep, rng=random.Random(1), log=lambda m: None,
+                        settings=st_b, triggers=[trig], read_triggers=lambda: {1: 4.0},
+                        press_key=lambda k: nkeys.append(k) or True)
+nc.run(3); assert not nkeys
+print("triggers press without the flask belt (unless you choose to wait), log names the flasks - ok")
