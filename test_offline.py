@@ -741,3 +741,17 @@ assert pm.seeds and round(pm.coverage(pimg)) == 100, (pm.seeds, pm.coverage(pimg
 plow = pimg.copy(); plow[10:60] = (30, 30, 30)
 assert 35 <= pm.coverage(plow) <= 60, pm.coverage(plow)
 print(f"painted-only trigger: full {pm.coverage(pimg):.0f}%, half {pm.coverage(plow):.0f}% - ok")
+
+# ---- belt message: logged once (not every check, even as the match numbers change) and says triggers still work ----
+class Flicker(GlobeSim):
+    def read(s):
+        m = (s.t * 7) % 0.3
+        return {k: da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=m) for k in range(1, 6)}
+fl = Flicker(); flog = []; fkeys = []
+fc = da.FlaskController(fl.read, fl.press, clock=fl.now, sleep=fl.sleep, rng=random.Random(1), log=flog.append,
+                        triggers=[trig], read_triggers=lambda: {1: 10.0}, press_key=lambda k: fkeys.append(k) or True)
+fc.run(10)
+belt = [m for m in flog if "belt" in m]
+assert len(belt) == 1 and belt[0].startswith("Flasks waiting (triggers still work)"), belt
+assert fkeys.count("3") >= 5
+print("belt message once, says triggers still work; trigger kept pressing - ok")

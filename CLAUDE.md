@@ -49,6 +49,8 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   Off = town mode only by hand.
 - Hold reasons (1.9.4): `hold_reason` says why nothing is pressed (town mode, F8, belt not seen, program dimmed);
   logged once, and a low trigger's card shows it ("LOW 37% · town mode (F9)").
+- Hold log (1.9.10): each kind of hold is logged once (key, e.g. "belt"), the same kind at most every 30 s; the belt
+  line reads "Flasks waiting (triggers still work): ..." unless triggers_need_belt.
 - Painted-only areas (1.9.9): if no colour was clicked (liquid_points empty, area made with Paint/Box in), the
   colours come from the painted pixels (`seeds_from_area`, dark->bright seeds) and painted rim/glass that doesn't
   match is left out. Before, such a trigger read 0% forever (Dan's Life trigger).

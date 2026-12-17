@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.9"
+__version__ = "1.9.10"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1250,12 +1250,19 @@ class FlaskController:
         return self.town_mode
 
     # -- one check -----------------------------------------------------------
-    def _hold(self, why: str) -> None:
-        """Remember (and log once) why presses are on hold, so the screen can say so."""
+    def _hold(self, why: str, key: str = "", text: str = "") -> None:
+        """Remember why presses are on hold, so the screen can say so. Logged once per kind of hold
+        (key), not every check - and the same kind again no more than once every 30 s."""
         self.hold_reason = why
-        if why and why != self._said_hold:
-            self.log(f"Not pressing: {why}.")
-        self._said_hold = why
+        key = key or why
+        if why and key != self._said_hold:
+            last = getattr(self, "_said_at", {})
+            now = self.clock()
+            if now - last.get(key, -1e9) >= 30:
+                self.log(text or f"Not pressing: {why}.")
+                last[key] = now
+                self._said_at = last
+        self._said_hold = key if why else ""
 
     def poll(self) -> None:
         self._apply_options()
@@ -1268,8 +1275,12 @@ class FlaskController:
         cal = {k: x for k, x in r.items() if x.calibrated}
         if cal and sum(x.visible for x in cal.values()) < min(BELT_MIN_SEEN, len(cal)):
             missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(cal.items()) if not x.visible)
-            self._hold(f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "
-                       f"or recalibrate them (or lower 'Shape match to count a flask as visible' in Advanced)")
+            why = (f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "
+                   f"or recalibrate those flasks (or lower 'Shape match to count a flask as visible' in Advanced)")
+            if self.triggers_need_belt:
+                self._hold(why, key="belt")
+            else:
+                self._hold(why, key="belt", text=f"Flasks waiting (triggers still work): {why}.")
             self.hidden_streak += 1
             if self.town_mode and self.hidden_streak >= HIDDEN_POLLS_FOR_AREA_CHANGE:
                 self.belt_hidden_in_town = True
