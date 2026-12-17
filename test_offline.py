@@ -654,3 +654,18 @@ p1 = [t for t, k in es.presses if k == 1]
 assert len(p1) >= 5, p1
 assert not ec.town_mode and 1 not in ec.failed_slots
 print(f"globe-linked flask pressed {len(p1)} times while it reads empty, no town mode - ok")
+
+# ---- a low trigger that isn't pressed says why (town mode) ----
+ts = GlobeSim(); tlog = []; tkeys = []
+trig = {"id": 1, "name": "Mana", "key": "3", "fire_below": 40, "rearm_above": 41, "repeat": True,
+        "repeat_min_ms": 1000, "repeat_max_ms": 1400, "enabled": True}
+tc = da.FlaskController(ts.read, ts.press, clock=ts.now, sleep=ts.sleep, rng=random.Random(1), log=tlog.append,
+                        triggers=[trig], read_triggers=lambda: {1: 37.0},
+                        press_key=lambda k: tkeys.append(k) or True)
+tc.run(3)
+assert tkeys.count("3") >= 2 and tc.hold_reason == "", (tkeys, tc.hold_reason)
+tc.enter_town("test"); n = len(tkeys)
+tc.run(3)
+assert len(tkeys) == n and "town mode" in tc.hold_reason
+assert sum("Not pressing: town mode" in m for m in tlog) == 1, tlog
+print("low trigger presses normally; in town mode it says why, once - ok")

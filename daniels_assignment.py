@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.3"
+__version__ = "1.9.4"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1145,6 +1145,8 @@ class FlaskController:
         self.fails_for_town = int(st["fails_for_town"])
         self.town_retry = float(st.get("town_retry_secs", 0))
         self.program_paused = False      # your program is paused (belt dimmed)
+        self.hold_reason = ""            # why nothing is pressed right now ("" = pressing normally)
+        self._said_hold = ""
         self.probe_slot: Optional[int] = None
         self.last_probe = -1e9
         self.on_town: Callable[[bool], None] = lambda on: None
@@ -1189,14 +1191,23 @@ class FlaskController:
             self.on_town(False)
 
     # -- one check -----------------------------------------------------------
+    def _hold(self, why: str) -> None:
+        """Remember (and log once) why presses are on hold, so the screen can say so."""
+        self.hold_reason = why
+        if why and why != self._said_hold:
+            self.log(f"Not pressing: {why}.")
+        self._said_hold = why
+
     def poll(self) -> None:
         self._apply_options()
         now = self.clock()
         r = self.read()
         if r is None:
+            self._hold("can't read your program's window")
             return
 
         if sum(x.visible for x in r.values()) < 3:
+            self._hold("the flask belt isn't on screen (loading screen, or a flask needs recalibrating)")
             self.hidden_streak += 1
             if self.town_mode and self.hidden_streak >= HIDDEN_POLLS_FOR_AREA_CHANGE:
                 self.belt_hidden_in_town = True
@@ -1213,6 +1224,7 @@ class FlaskController:
             self.program_paused = dim
             self.log("Your program looks paused - waiting." if dim else "Your program is running again - resuming.")
         if dim:
+            self._hold("your program looks paused (flask belt is dimmed)")
             self.queue.clear(); self.queued.clear(); self.globe_repeat.clear(); self.verify.clear()
             self.before.clear()
             self.prev_full = {k: v.full for k, v in r.items()}
@@ -1265,7 +1277,9 @@ class FlaskController:
         self.last = r
 
         if self.paused:
+            self._hold("paused (F8)")
             return
+        self._hold("town mode - press F9 to leave it" if self.town_mode else "")
         if not self.town_mode:
             self._run_triggers(now)
         if self.town_mode:
@@ -1429,6 +1443,10 @@ class FlaskController:
                     continue                          # it came back meanwhile
                 if self.press_key(t["key"]):
                     self.log(f"[{now:8.3f}] {t['name']}: pressed {hotkey_label(t['key'])}")
+                    self.focus_lost = False
+                elif not getattr(self, "focus_lost", False):
+                    self.focus_lost = True
+                    self.log(f"{t['name']}: not pressed - your program's window isn't the one in front.")
                 continue
             if p.slot in self.globe_repeat:
                 self.globe_repeat.discard(p.slot)

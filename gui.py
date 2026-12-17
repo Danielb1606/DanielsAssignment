@@ -1431,7 +1431,7 @@ class TriggerRow(tk.Frame):
         self.bar.pack(anchor="w", pady=(4, 0))
         right = tk.Frame(self, bg=PANEL)
         right.pack(side="right", padx=10)
-        self.pill = tk.Label(right, text="", bg=GREY, fg=TEXT, font=PILL_FONT, width=22, pady=4)
+        self.pill = tk.Label(right, text="", bg=GREY, fg=TEXT, font=PILL_FONT, width=26, pady=4)
         self.pill.pack(pady=(6, 4))
         btns = tk.Frame(right, bg=PANEL)
         btns.pack()
@@ -1440,7 +1440,7 @@ class TriggerRow(tk.Frame):
         self._photo = None
 
     def update_view(self, trig: dict, value: Optional[float], crop: Optional[np.ndarray], gone: Optional[bool],
-                    live: bool, testing: bool = False):
+                    live: bool, testing: bool = False, hold: str = ""):
         self.title.config(text=trig["name"])
         self.sub.config(text=f"presses {core.hotkey_label(trig['key'])} below {trig['fire_below']}% · "
                              f"stops above {trig['rearm_above']}% · "
@@ -1463,7 +1463,14 @@ class TriggerRow(tk.Frame):
             self.bar.create_rectangle(0, 0, 260 * value / 100.0, 12, fill=colour, width=0)
             for pct in (trig["fire_below"], trig["rearm_above"]):
                 self.bar.create_line(260 * pct / 100.0, 0, 260 * pct / 100.0, 12, fill=TEXT)
-            if gone:
+            low = value < trig["fire_below"]
+            if low and hold and not testing:
+                short = next((v for k, v in (("town", "town mode (F9)"), ("F8", "paused (F8)"), ("belt", "belt not seen"),
+                                             ("dimmed", "program paused"), ("window", "window not read")) if k in hold), "on hold")
+                self.pill.config(text=f"LOW {value:.0f}% · {short}", bg=ORANGE, fg="white")
+            elif low and gone is False and not testing:
+                self.pill.config(text=f"LOW {value:.0f}% · waiting", bg=ORANGE, fg="white")
+            elif gone:
                 verb = "would press" if testing else "pressing"
                 self.pill.config(text=f"GONE {value:.0f}% · {verb} {core.hotkey_label(trig['key'])}", bg=RED, fg="white")
             else:
@@ -2592,11 +2599,12 @@ class App(tk.Tk):
                 continue
             v = vals.get(t["id"])
             gone = None
+            hold = getattr(c, "hold_reason", "") if c is not None else ""
             if c is not None and t["id"] in c.tstate:
                 gone = c.tstate[t["id"]]["gone"]
             elif v is not None:
                 gone = v < t["fire_below"]
-            row.update_view(t, v, crops.get(t["id"]) if live else None, gone, live, self.engine.mode == "test")
+            row.update_view(t, v, crops.get(t["id"]) if live else None, gone, live, self.engine.mode == "test", hold)
 
     def _hotkey(self, name: str):
         if name == "hotkey_toggle":
