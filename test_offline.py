@@ -684,3 +684,12 @@ st0 = dict(da.DEFAULT_SETTINGS); st0["fails_for_town"] = 0
 assert not [e for e in da.validate_settings(st0) if "Town mode trigger" in e]
 mc.enter_town("auto"); mc.leave_town("loading screen"); assert not mc.town_mode   # automatic on still ends by itself
 print("town mode on/off by hand - ok")
+
+# ---- automatic town mode can be switched off (live) ----
+st_a = dict(da.DEFAULT_SETTINGS); st_a["auto_town"] = False
+simA = Sim(); simA.presses = []; simA.town = True
+cA = da.FlaskController(simA.read, simA.press, clock=simA.now, sleep=simA.sleep, rng=random.Random(2), log=lambda m: None, settings=st_a)
+cA.run(8)
+assert not cA.town_mode
+cA.toggle_town(); assert cA.town_mode; cA.toggle_town(); assert not cA.town_mode   # by hand still works
+print("automatic town mode off: never turns on by itself, button still works - ok")

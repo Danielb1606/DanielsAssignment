@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.5"
+__version__ = "1.9.6"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -90,6 +90,7 @@ DEFAULT_SETTINGS = {
     "refire_cooldown_ms": 500,
     "verify_ms": 1200,
     "fails_for_town": 2,
+    "auto_town": True,        # town mode may turn on by itself when quicksilvers stop working
     "town_retry_secs": 0,     # off: town mode ends at the next loading screen (or F9 / using a flask)
     "sound_alerts": True,
     "hotkey_toggle": "f7",
@@ -1143,6 +1144,7 @@ class FlaskController:
         self.cooldown = st["refire_cooldown_ms"] / 1000.0
         self.verify_window = st["verify_ms"] / 1000.0
         self.fails_for_town = int(st["fails_for_town"])
+        self.auto_town = bool(st.get("auto_town", True))   # can be switched while running
         self.town_retry = float(st.get("town_retry_secs", 0))
         self.program_paused = False      # your program is paused (belt dimmed)
         self.hold_reason = ""            # why nothing is pressed right now ("" = pressing normally)
@@ -1271,7 +1273,7 @@ class FlaskController:
                 self.log(f"[{now:8.3f}] slot {slot}: press had no effect ({self.fails}/{self.fails_for_town})")
                 # a real town stops every quicksilver, so one misbehaving flask isn't enough
                 usable = sum(1 for q in self.quick if r[q].visible and r[q].full)
-                if self.fails_for_town > 0 and self.fails >= self.fails_for_town and len(self.failed_slots) >= min(2, max(1, usable)):
+                if self.auto_town and self.fails_for_town > 0 and self.fails >= self.fails_for_town and len(self.failed_slots) >= min(2, max(1, usable)):
                     self.enter_town("flasks are not being used")
                     break
 

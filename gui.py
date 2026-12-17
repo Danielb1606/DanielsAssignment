@@ -1589,6 +1589,11 @@ class SettingsDialog(tk.Toplevel):
                 tk.Label(r, text=help_, bg=PANEL, fg=MUTED, font=SMALL).pack(side="left", padx=10)
             self.num_vars[key] = v
 
+        self.auto_town = tk.BooleanVar(value=bool(st.get("auto_town", True)))
+        tk.Checkbutton(timing, text="Automatic town mode: turn it on by itself when quicksilvers stop working",
+                       variable=self.auto_town, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
+                       activeforeground=TEXT, font=FONT, highlightthickness=0).pack(anchor="w", pady=(6, 2))
+
         hk = self._section("Hotkeys (work while your program is focused too)")
         self.hk_vals = {k: st[k] for k in core.HOTKEY_NAMES}
         self.hk_lbls = {}
@@ -1675,6 +1680,7 @@ class SettingsDialog(tk.Toplevel):
     def _collect(self) -> Optional[dict]:
         st = {"keys": {k: v.get().strip() for k, v in self.key_vars.items()},
               "sound_alerts": bool(self.sound.get()),
+              "auto_town": bool(self.auto_town.get()),
               "key_method": next(k for k, v in core.KEY_METHODS.items() if v == self.method_var.get())}
         st.update(self.hk_vals)
         for key, *_ in core.ADVANCED:                     # keep the Advanced values as they are
@@ -1733,6 +1739,7 @@ class SettingsDialog(tk.Toplevel):
         for key, v in self.num_vars.items():
             v.set(str(d[key]))
         self.sound.set(d["sound_alerts"])
+        self.auto_town.set(d["auto_town"])
         self.method_var.set(core.KEY_METHODS[d["key_method"]])
         for k in core.HOTKEY_NAMES:
             self._set_hotkey(k, d[k])
@@ -2024,6 +2031,10 @@ class App(tk.Tk):
                               padx=26, pady=9)
         self.run_btn.pack(side="right")
         self.pause_btn.pack(side="right", padx=8)
+        self.auto_town_var = tk.BooleanVar(value=bool(core.get_settings(self.cfg).get("auto_town", True)))
+        tk.Checkbutton(ctl, text="Auto town mode", variable=self.auto_town_var, command=self._set_auto_town,
+                       bg=BG, fg=MUTED, selectcolor=PANEL_2, activebackground=BG, activeforeground=TEXT,
+                       font=SMALL, highlightthickness=0).pack(side="right", padx=(8, 0))
         self.hk_hint = tk.Label(self, text="", bg=BG, fg=MUTED, font=SMALL, anchor="e")
         self.hk_hint.pack(fill="x", padx=24, pady=(0, 2), after=ctl)
 
@@ -2204,6 +2215,9 @@ class App(tk.Tk):
             self.hotkeys.update(core.get_settings(self.cfg))
             self._update_hotkey_hint()
             st = core.get_settings(self.cfg)
+            self.auto_town_var.set(bool(st.get("auto_town", True)))
+            if self.engine.controller is not None:
+                self.engine.controller.auto_town = bool(st.get("auto_town", True))
             keys = " ".join(st["keys"][k] for k in "12345")
             self.write_log(f"Settings saved (keys {keys}, delay {st['delay_min_ms']}-{st['delay_max_ms']} ms, "
                            f"{st['checks_per_second']} checks/s).")
@@ -2631,6 +2645,16 @@ class App(tk.Tk):
         if c:
             c.paused = not c.paused
             self.write_log("Paused." if c.paused else "Resumed.")
+
+    def _set_auto_town(self):
+        on = bool(self.auto_town_var.get())
+        self.cfg.setdefault("settings", {})["auto_town"] = on
+        core.save_config(self.cfg)
+        c = self.engine.controller
+        if c is not None:
+            c.auto_town = on
+        self.write_log("Automatic town mode ON - it turns on by itself when quicksilvers stop working." if on else
+                       "Automatic town mode OFF - town mode only turns on with the button or hotkey.")
 
     def _toggle_town(self):
         c = self.engine.controller
