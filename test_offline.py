@@ -669,3 +669,18 @@ tc.run(3)
 assert len(tkeys) == n and "town mode" in tc.hold_reason
 assert sum("Not pressing: town mode" in m for m in tlog) == 1, tlog
 print("low trigger presses normally; in town mode it says why, once - ok")
+
+# ---- town mode by hand: on stays on (no automatic way out), off by hand; 0 = never on by itself ----
+ms = GlobeSim(); mkeys = []
+mc = da.FlaskController(ms.read, ms.press, clock=ms.now, sleep=ms.sleep, rng=random.Random(1), log=lambda m: None,
+                        triggers=[trig], read_triggers=lambda: {1: 37.0}, press_key=lambda k: mkeys.append(k) or True)
+assert mc.toggle_town() and mc.town_manual
+mc.leave_town("loading screen")                      # an automatic reason: ignored
+assert mc.town_mode
+mc.run(3); assert not mkeys                          # nothing pressed while on
+assert not mc.toggle_town() and not mc.town_manual
+mc.run(3); assert mkeys
+st0 = dict(da.DEFAULT_SETTINGS); st0["fails_for_town"] = 0
+assert not [e for e in da.validate_settings(st0) if "Town mode trigger" in e]
+mc.enter_town("auto"); mc.leave_town("loading screen"); assert not mc.town_mode   # automatic on still ends by itself
+print("town mode on/off by hand - ok")

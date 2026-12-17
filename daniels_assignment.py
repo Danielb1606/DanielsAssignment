@@ -28,7 +28,7 @@ Rules (run mode)
     belt disappears and comes back (area change / loading screen), when you
     use a flask yourself, or when you press F9.
 
-Hotkeys (run mode): F8 pause/resume, F9 leave town mode, F10 quit.
+Hotkeys (run mode): F8 pause/resume, F9 town mode on/off, F10 quit.
 
 Install:  pip install mss numpy opencv-python pynput
 """
@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.4"
+__version__ = "1.9.5"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -142,7 +142,7 @@ def apply_advanced(st: dict) -> None:
         g[name] = int(v) if factor == 1 and isinstance(default, int) else v * factor
 
 
-HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Leave town mode"}
+HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Town mode on / off"}
 MODIFIERS = ("ctrl", "alt", "shift")
 
 
@@ -239,8 +239,8 @@ def validate_settings(st: dict) -> List[str]:
         errs.append("Effect check window must be 0-10000 ms (0 = don't check presses).")
     if not 0 <= st.get("town_retry_secs", 3) <= 120:
         errs.append("Town retry must be 0-120 seconds (0 = off).")
-    if not 1 <= st["fails_for_town"] <= 10:
-        errs.append("Town mode trigger must be 1-10 presses.")
+    if not 0 <= st["fails_for_town"] <= 10:
+        errs.append("Town mode trigger must be 0-10 presses (0 = never turn on by itself).")
     return errs
 
 # ---------------------------------------------------------------- detection
@@ -1165,6 +1165,7 @@ class FlaskController:
         self.wait_refill: set = set()      # used; don't press again until it has read NOT FULL
         self.warned_full: set = set()
         self.town_mode = False
+        self.town_manual = False         # turned on by you: automatic rules don't turn it off
         self.hidden_streak = 0
         self.belt_hidden_in_town = False
         self.prev_full: Dict[int, bool] = {}
@@ -1172,23 +1173,38 @@ class FlaskController:
         self.running = False
 
     # -- town mode ---------------------------------------------------------
-    def enter_town(self, why: str) -> None:
+    def enter_town(self, why: str, manual: bool = False) -> None:
+        """manual=True (button/hotkey): stays on until you turn it off yourself."""
+        if manual:
+            self.town_manual = True
         if not self.town_mode:
             self.town_mode = True
             self.belt_hidden_in_town = False
             self.probe_slot = None
             self.last_probe = self.clock()
             self.queue.clear(); self.queued.clear(); self.globe_repeat.clear(); self.verify.clear()
-            self.log(f"TOWN MODE ON  - {why}. Not pressing flasks until the next loading screen.")
+            self.log(f"TOWN MODE ON  - {why}. " + ("Not pressing anything until you turn it off."
+                     if self.town_manual else "Not pressing flasks until the next loading screen."))
             self.on_town(True)
 
-    def leave_town(self, why: str) -> None:
+    def leave_town(self, why: str, manual: bool = False) -> None:
+        if self.town_manual and not manual:
+            return                         # you turned it on yourself: only you turn it off
+        self.town_manual = False
         if self.town_mode:
             self.town_mode = False
             self.fails = 0
             self.failed_slots.clear()
             self.log(f"TOWN MODE OFF - {why}.")
             self.on_town(False)
+
+    def toggle_town(self, why: str = "turned on/off by you") -> bool:
+        """Manual on/off (button or hotkey). Returns the new state."""
+        if self.town_mode:
+            self.leave_town(why, manual=True)
+        else:
+            self.enter_town(why, manual=True)
+        return self.town_mode
 
     # -- one check -----------------------------------------------------------
     def _hold(self, why: str) -> None:
@@ -1255,7 +1271,7 @@ class FlaskController:
                 self.log(f"[{now:8.3f}] slot {slot}: press had no effect ({self.fails}/{self.fails_for_town})")
                 # a real town stops every quicksilver, so one misbehaving flask isn't enough
                 usable = sum(1 for q in self.quick if r[q].visible and r[q].full)
-                if self.fails >= self.fails_for_town and len(self.failed_slots) >= min(2, max(1, usable)):
+                if self.fails_for_town > 0 and self.fails >= self.fails_for_town and len(self.failed_slots) >= min(2, max(1, usable)):
                     self.enter_town("flasks are not being used")
                     break
 
@@ -1279,12 +1295,13 @@ class FlaskController:
         if self.paused:
             self._hold("paused (F8)")
             return
-        self._hold("town mode - press F9 to leave it" if self.town_mode else "")
+        self._hold(("town mode (turned on by you)" if self.town_manual else "town mode") + " - press F9 to turn it off"
+                   if self.town_mode else "")
         if not self.town_mode:
             self._run_triggers(now)
         if self.town_mode:
             # every few seconds, quietly try one quicksilver; if it works, town mode ends
-            if (self.town_retry > 0 and self.probe_slot is None and now - self.last_probe >= self.town_retry
+            if (self.town_retry > 0 and not self.town_manual and self.probe_slot is None and now - self.last_probe >= self.town_retry
                     and not self.queue):
                 for slot in sorted(self.quick, key=lambda q: self.last_press.get(q, -1e9)):
                     if r[slot].visible and r[slot].full and slot not in self.verify:
@@ -2186,13 +2203,13 @@ def cmd_run(args) -> None:
             ctl.paused = not ctl.paused
             print("PAUSED" if ctl.paused else "RESUMED")
         elif key == keyboard.Key.f9:
-            ctl.leave_town("F9 pressed")
+            print("TOWN MODE " + ("ON" if ctl.toggle_town("F9 pressed") else "OFF"))
         elif key == keyboard.Key.f10:
             ctl.running = False
             return False
 
     keyboard.Listener(on_press=on_press).start()
-    print(f"{APP} running. F8 pause/resume, F9 leave town mode, F10 quit.")
+    print(f"{APP} running. F8 pause/resume, F9 town mode on/off, F10 quit.")
     ctl.run()
     print("Stopped.")
 

@@ -1535,7 +1535,8 @@ class SettingsDialog(tk.Toplevel):
         ("key_hold_min_ms", "Key hold - min (ms)", "Each key is held a random time in this range."),
         ("key_hold_max_ms", "Key hold - max (ms)", ""),
         ("refire_cooldown_ms", "Same-flask cooldown (ms)", "Minimum gap between presses of one flask."),
-        ("fails_for_town", "Presses with no effect before town mode", "Lower = pauses sooner in town."),
+        ("fails_for_town", "Presses with no effect before town mode",
+         "Lower = pauses sooner in town. 0 = never turn on by itself (only with the button or hotkey)."),
         ("verify_ms", "Time allowed for a press to work (ms)",
          "0 = don't check presses. Shorter than one check (1000 / checks per second) makes town mode turn on by mistake."),
         ("town_retry_secs", "In town mode, retry a quicksilver every (s)", "0 = off: wait for a loading screen instead."),
@@ -2017,7 +2018,7 @@ class App(tk.Tk):
         self.cal_btn.pack(side="left")
         self.test_btn = button(ctl, "Test mode", self.toggle_test)
         self.test_btn.pack(side="left", padx=10)
-        self.town_btn = button(ctl, "Leave town mode", self._leave_town, kind="ghost")
+        self.town_btn = button(ctl, "Town mode: off", self._toggle_town, kind="ghost")
         self.pause_btn = button(ctl, "Pause", self._toggle_pause, kind="ghost")
         self.run_btn = button(ctl, "▶  Start", self.toggle_run, kind="go", font=("Segoe UI Semibold", 13),
                               padx=26, pady=9)
@@ -2618,7 +2619,7 @@ class App(tk.Tk):
         elif name == "hotkey_pause" and self.engine.mode == "run":
             self._toggle_pause()
         elif name == "hotkey_town" and self.engine.mode == "run":
-            self._leave_town()
+            self._toggle_town()
 
     def _update_hotkey_hint(self):
         st = core.get_settings(self.cfg)
@@ -2631,10 +2632,10 @@ class App(tk.Tk):
             c.paused = not c.paused
             self.write_log("Paused." if c.paused else "Resumed.")
 
-    def _leave_town(self):
+    def _toggle_town(self):
         c = self.engine.controller
         if c:
-            c.leave_town("button pressed")
+            c.toggle_town("turned on by you" if not c.town_mode else "turned off by you")
 
     # -- periodic UI update --------------------------------------------------
     def _tick(self):
@@ -2693,16 +2694,19 @@ class App(tk.Tk):
             c = self.engine.controller
             if c and c.program_paused:
                 self._set_status("Program paused · waiting", "#7fb4e6")
-                self.town_btn.pack_forget()
             elif c and c.town_mode:
-                self._set_status("Town mode · not pressing", ORANGE)
-                self.town_btn.pack(side="right", padx=8)
+                self._set_status("Town mode (on by you) · not pressing" if c.town_manual
+                                 else "Town mode · not pressing", ORANGE)
             elif c and c.paused:
                 self._set_status("Paused", YELLOW)
-                self.town_btn.pack_forget()
             else:
                 self._set_status("Running", GREEN)
-                self.town_btn.pack_forget()
+            if c:
+                town_txt = "Town mode: ON  (click to turn off)" if c.town_mode else "Town mode: off"
+                if self.town_btn.cget("text") != town_txt:
+                    set_button(self.town_btn, text=town_txt, kind="primary" if c.town_mode else "ghost")
+                if not self.town_btn.winfo_ismapped():
+                    self.town_btn.pack(side="right", padx=8, after=self.pause_btn)
             if c:
                 set_button(self.pause_btn, text="Resume" if c.paused else "Pause")
             if self._window_visible():
