@@ -2102,7 +2102,11 @@ class App(tk.Tk):
             self.win_status.config(text="●  Not open", fg=RED)
 
     def _calibrated(self) -> bool:
-        return all(s["box"] and core.ref_path(s["slot"]).exists() for s in self.cfg["slots"])
+        """Ready to start: at least one flask OR one trigger is set up (the rest are just skipped)."""
+        flask = any(s["box"] and core.ref_path(s["slot"]).exists() for s in self.cfg["slots"])
+        trig = any(t.get("enabled", True) and t.get("box") and core.trigger_ref_path(t["id"]).exists()
+                   for t in self.cfg.get("triggers", []))
+        return flask or trig
 
     def _update_buttons(self):
         mode = self.engine.mode
@@ -2142,7 +2146,7 @@ class App(tk.Tk):
                 lbl.config(bg=PANEL, fg=MUTED, text=f"{i + 1}  " + lbl.cget("text")[3:])
         hints = [
             "Choose your program in “Program window” below (open it first, then press ⟳ if it's not listed).",
-            "Make every flask full in your program, then click “Calibrate all flasks”.",
+            "Make every flask full in your program, then click “Calibrate all flasks” (or just set up a trigger below).",
             "Click “Test mode” and use a flask in your program — its card should turn NOT FULL.",
             "All set. Click Start (or use Compact mode to keep a small status bar on top).",
         ]
@@ -2275,7 +2279,9 @@ class App(tk.Tk):
                 card.show_image(crops[slot])
             run = rd.active if card.kind in core.BAR_KINDS else None
             left = rd.remaining if (card.kind == "utility" and rd.active) else None
-            if not rd.visible:
+            if not rd.calibrated:
+                card.set_state("NOT CALIBRATED", GREY, "skipped - use Calibrate", None)
+            elif not rd.visible:
                 card.set_state("NOT VISIBLE", ORANGE, "belt hidden / covered", run, left)
             elif rd.brightness < core.PAUSE_DIM:
                 card.set_state("PAUSED", GREY, "program looks paused (dimmed)", run, left)

@@ -710,3 +710,24 @@ nc = da.FlaskController(nb.read, nb.press, clock=nb.now, sleep=nb.sleep, rng=ran
                         press_key=lambda k: nkeys.append(k) or True)
 nc.run(3); assert not nkeys
 print("triggers press without the flask belt (unless you choose to wait), log names the flasks - ok")
+
+# ---- triggers alone: no flask calibrated, the app still runs and the trigger presses ----
+import shutil, tempfile
+cfg_t = da.default_config()
+for sl in cfg_t["slots"]:
+    sl["box"] = None
+rd_t = da.FlaskReader.__new__(da.FlaskReader)
+try:
+    da.FlaskReader(cfg_t, frame_source=lambda: np.zeros((50, 50, 3), np.uint8))
+    raise AssertionError("should say nothing is set up")
+except SystemExit as e:
+    assert "Nothing is set up" in str(e.code)
+class OnlyTrig(GlobeSim):
+    def read(s):
+        return {k: da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False) for k in range(1, 6)}
+ot = OnlyTrig(); okeys = []; olog = []
+oc = da.FlaskController(ot.read, ot.press, clock=ot.now, sleep=ot.sleep, rng=random.Random(1), log=olog.append,
+                        triggers=[trig], read_triggers=lambda: {1: 10.0}, press_key=lambda k: okeys.append(k) or True)
+oc.run(4)
+assert okeys.count("3") >= 2 and not ot.presses and not any("belt" in m for m in olog), (okeys, ot.presses, olog)
+print("no flasks calibrated: trigger still presses, no 'belt not seen' - ok")

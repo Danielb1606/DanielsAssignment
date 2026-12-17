@@ -49,6 +49,8 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   Off = town mode only by hand.
 - Hold reasons (1.9.4): `hold_reason` says why nothing is pressed (town mode, F8, belt not seen, program dimmed);
   logged once, and a low trigger's card shows it ("LOW 37% · town mode (F9)").
+- Triggers work on their own (1.9.8): uncalibrated flasks are skipped (blank reading, `calibrated=False`, never
+  pressed by their own rules, ignored by the belt check). Start/Test need at least one flask OR one trigger set up.
 - Belt check (1.9.7): fewer than `belt_min_flasks` (Advanced, default 3) flasks recognised = belt hidden -> flasks
   wait, but TRIGGERS KEEP PRESSING (Dan's life/mana triggers stopped at 0-4% because the belt wasn't seen).
   Setting `triggers_need_belt` (default off) makes triggers wait too. Hold log names unrecognised flasks + match %.

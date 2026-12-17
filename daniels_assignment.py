@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.7"
+__version__ = "1.9.8"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -613,6 +613,7 @@ class SlotReading:
     remaining: float = 0.0             # share of the timer strip still showing (0 = not running, 1 = just used)
     globe: Optional[float] = None      # % of the linked globe's colour showing (None = no globe linked)
     match: float = 1.0                 # how well the flask's outline matches its calibration picture (0-1)
+    calibrated: bool = True            # False = flask not set up: never pressed by its own rules, ignored by the belt check
 
 
 DEFAULT_SIMILARITY = 55   # calibration slider default (1-100)
@@ -1024,7 +1025,7 @@ class FlaskReader:
         self.models: Dict[int, SlotModel] = {}
         for s in cfg["slots"]:
             if s["box"] is None or not ref_path(s["slot"]).exists():
-                raise SystemExit(f"Slot {s['slot']} is not calibrated. Run: calibrate")
+                continue                      # not set up: skipped (triggers can run without any flasks)
             self.models[s["slot"]] = model_for(s)
         self.trigger_models: Dict[int, TriggerModel] = {}
         for t in cfg.get("triggers", []):
@@ -1045,8 +1046,11 @@ class FlaskReader:
                 self.globe_boxes[s["slot"]] = g["box"]
         self.trigger_values: Dict[int, Optional[float]] = {}
         self.trigger_crops: Dict[int, np.ndarray] = {}
-        boxes = [s["box"] for s in cfg["slots"]] + [s["bar_box"] for s in cfg["slots"] if s["bar_box"]] + \
+        boxes = [s["box"] for s in cfg["slots"] if s["slot"] in self.models] + \
+            [s["bar_box"] for s in cfg["slots"] if s["slot"] in self.models and s.get("bar_box")] + \
             list(self.trigger_boxes.values()) + list(self.globe_boxes.values())
+        if not boxes:
+            raise SystemExit("Nothing is set up yet: calibrate a flask or a trigger first.")
         self.bx0 = min(b[0] for b in boxes)
         self.by0 = min(b[1] for b in boxes)
         self.bx1 = max(b[0] + b[2] for b in boxes)
@@ -1089,14 +1093,17 @@ class FlaskReader:
         self.problem = ""
         out = {}
         for s in self.cfg["slots"]:
-            x, y, w, h = s["box"]
-            crop = region[y - self.by0:y - self.by0 + h, x - self.bx0:x - self.bx0 + w]
-            bar = None
-            if s["bar_box"]:
-                bx, by, bw, bh = s["bar_box"]
-                bar = region[by - self.by0:by - self.by0 + bh, bx - self.bx0:bx - self.bx0 + bw]
-            self.last_crops[s["slot"]] = (crop, bar)
-            out[s["slot"]] = self.models[s["slot"]].read(crop, bar, self.bar_bgr)
+            if s["slot"] not in self.models:          # not set up: a blank reading, never pressed by its own rules
+                out[s["slot"]] = SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False)
+            else:
+                x, y, w, h = s["box"]
+                crop = region[y - self.by0:y - self.by0 + h, x - self.bx0:x - self.bx0 + w]
+                bar = None
+                if s["bar_box"]:
+                    bx, by, bw, bh = s["bar_box"]
+                    bar = region[by - self.by0:by - self.by0 + bh, bx - self.bx0:bx - self.bx0 + bw]
+                self.last_crops[s["slot"]] = (crop, bar)
+                out[s["slot"]] = self.models[s["slot"]].read(crop, bar, self.bar_bgr)
             if s["slot"] in self.globe_boxes:
                 gx, gy, gw, gh = self.globe_boxes[s["slot"]]
                 gcrop = region[gy - self.by0:gy - self.by0 + gh, gx - self.bx0:gx - self.bx0 + gw]
@@ -1232,8 +1239,9 @@ class FlaskController:
             self._hold("can't read your program's window")
             return
 
-        if sum(x.visible for x in r.values()) < min(BELT_MIN_SEEN, len(r)):
-            missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(r.items()) if not x.visible)
+        cal = {k: x for k, x in r.items() if x.calibrated}
+        if cal and sum(x.visible for x in cal.values()) < min(BELT_MIN_SEEN, len(cal)):
+            missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(cal.items()) if not x.visible)
             self._hold(f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "
                        f"or recalibrate them (or lower 'Shape match to count a flask as visible' in Advanced)")
             self.hidden_streak += 1
