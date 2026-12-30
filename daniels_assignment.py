@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.10"
+__version__ = "1.9.11"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -812,6 +812,10 @@ class SlotModel:
 
     # -- live reading ------------------------------------------------------
     def read(self, crop_bgr: np.ndarray, bar_crop: Optional[np.ndarray], bar_bgr) -> SlotReading:
+        if crop_bgr is None or crop_bgr.size == 0:          # box not on screen (window partly off the monitor)
+            return SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0)
+        if bar_crop is not None and bar_crop.size == 0:
+            bar_crop = None
         if crop_bgr.shape[:2] != (self.h, self.w):
             crop_bgr = cv2.resize(crop_bgr, (self.w, self.h))
         # a pixel still counts as liquid if its colour is in the range you
@@ -890,7 +894,7 @@ class TriggerModel:
                 self.mask = liquid
 
     def coverage(self, crop_bgr: np.ndarray) -> Optional[float]:
-        if not self.mask.any():
+        if not self.mask.any() or crop_bgr is None or crop_bgr.size == 0:
             return None
         if crop_bgr.shape[:2] != (self.h, self.w):
             crop_bgr = cv2.resize(crop_bgr, (self.w, self.h))
@@ -1072,10 +1076,30 @@ class FlaskReader:
                 self.globe_boxes[s["slot"]] = g["box"]
         self.trigger_values: Dict[int, Optional[float]] = {}
         self.trigger_crops: Dict[int, np.ndarray] = {}
+        self.bar_boxes = {s["slot"]: s["bar_box"] for s in cfg["slots"] if s["slot"] in self.models and s.get("bar_box")}
+        # Anything drawn outside the window (calibrated at another window size) is skipped, not read:
+        # reading it would crash or read nonsense. `outside` names them so the app can say what to recalibrate.
+        self.outside: List[str] = []
+        win = tuple(cfg["window_size"]) if cfg.get("window_size") else None
+        if win:
+            def fits(b):
+                return b and b[2] > 0 and b[3] > 0 and b[0] >= 0 and b[1] >= 0 and \
+                    b[0] + b[2] <= win[0] and b[1] + b[3] <= win[1]
+            tname = {t["id"]: t.get("name") or f"trigger {t['id']}" for t in cfg.get("triggers", [])}
+            for k in [k for k in self.models if not fits(next(x["box"] for x in cfg["slots"] if x["slot"] == k))]:
+                del self.models[k]; self.bar_boxes.pop(k, None); self.outside.append(f"flask {k}")
+            for k in [k for k, b in self.bar_boxes.items() if not fits(b)]:
+                del self.bar_boxes[k]; self.outside.append(f"flask {k}'s timer strip")
+            for k in [k for k, b in self.globe_boxes.items() if not fits(b)]:
+                del self.globe_boxes[k]; del self.globe_models[k]; self.outside.append(f"flask {k}'s globe link")
+            for k in [k for k, b in self.trigger_boxes.items() if not fits(b)]:
+                del self.trigger_boxes[k]; del self.trigger_models[k]; self.outside.append(f"{tname.get(k)} trigger")
         boxes = [s["box"] for s in cfg["slots"] if s["slot"] in self.models] + \
-            [s["bar_box"] for s in cfg["slots"] if s["slot"] in self.models and s.get("bar_box")] + \
-            list(self.trigger_boxes.values()) + list(self.globe_boxes.values())
+            list(self.bar_boxes.values()) + list(self.trigger_boxes.values()) + list(self.globe_boxes.values())
         if not boxes:
+            if self.outside:
+                raise SystemExit(f"Everything set up is outside your program's window ({win[0]}x{win[1]}) - it was "
+                                 f"calibrated at another window size. Recalibrate: {', '.join(self.outside)}.")
             raise SystemExit("Nothing is set up yet: calibrate a flask or a trigger first.")
         self.bx0 = min(b[0] for b in boxes)
         self.by0 = min(b[1] for b in boxes)
@@ -1125,8 +1149,8 @@ class FlaskReader:
                 x, y, w, h = s["box"]
                 crop = region[y - self.by0:y - self.by0 + h, x - self.bx0:x - self.bx0 + w]
                 bar = None
-                if s["bar_box"]:
-                    bx, by, bw, bh = s["bar_box"]
+                if s["slot"] in self.bar_boxes:
+                    bx, by, bw, bh = self.bar_boxes[s["slot"]]
                     bar = region[by - self.by0:by - self.by0 + bh, bx - self.bx0:bx - self.bx0 + bw]
                 self.last_crops[s["slot"]] = (crop, bar)
                 out[s["slot"]] = self.models[s["slot"]].read(crop, bar, self.bar_bgr)

@@ -163,6 +163,10 @@ class Engine:
             self.error = str(e.code)
             return
         self.error = None
+        if reader.outside:
+            w, h = cfg.get("window_size") or (0, 0)
+            self.log(f"Skipped - outside your program's window ({w}x{h}), calibrated at another window size: "
+                     f"{', '.join(reader.outside)}. Recalibrate them to use them again.")
         try:
             self._start(mode, cfg, reader, loc)
         except Exception as e:

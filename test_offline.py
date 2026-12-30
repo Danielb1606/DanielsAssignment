@@ -755,3 +755,31 @@ belt = [m for m in flog if "belt" in m]
 assert len(belt) == 1 and belt[0].startswith("Flasks waiting (triggers still work)"), belt
 assert fkeys.count("3") >= 5
 print("belt message once, says triggers still work; trigger kept pressing - ok")
+
+# ---- boxes from another window size are skipped with a clear note, never crash ----
+cfg_o = da.load_config() if False else da.default_config()
+import copy
+cfg_o["window_size"] = [200, 100]
+img_o = np.zeros((100, 200, 3), np.uint8)
+cfg_o["slots"][0]["box"] = [10, 10, 20, 40]
+cfg_o["slots"][1]["box"] = [10, 90, 20, 40]          # runs past the bottom
+for sl in cfg_o["slots"][2:]:
+    sl["box"] = None
+orig_ref = da.ref_path
+tmpd = tempfile.mkdtemp()
+da.ref_path = lambda k: __import__("pathlib").Path(tmpd) / f"slot{k}.png"
+cv2.imwrite(str(da.ref_path(1)), np.full((40, 20, 3), 90, np.uint8)); cv2.imwrite(str(da.ref_path(2)), np.full((40, 20, 3), 90, np.uint8))
+try:
+    ro = da.FlaskReader(cfg_o, frame_source=lambda: img_o)
+    assert ro.outside == ["flask 2"] and 2 not in ro.models, ro.outside
+    out_o = ro.read(); assert out_o is not None and not out_o[2].calibrated
+    cfg_o["slots"][0]["box"] = [190, 10, 20, 40]     # now everything is outside
+    try:
+        da.FlaskReader(cfg_o, frame_source=lambda: img_o); raise AssertionError("should refuse")
+    except SystemExit as e:
+        assert "outside your program's window" in str(e.code)
+    sm = da.SlotModel(np.full((40, 20, 3), 90, np.uint8), [(5, 20)])
+    assert not sm.read(np.zeros((0, 0, 3), np.uint8), None, (0, 0, 0)).visible    # empty crop: no crash
+finally:
+    da.ref_path = orig_ref
+print("boxes outside the window skipped and named; empty crop doesn't crash - ok")

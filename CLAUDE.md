@@ -49,6 +49,9 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   Off = town mode only by hand.
 - Hold reasons (1.9.4): `hold_reason` says why nothing is pressed (town mode, F8, belt not seen, program dimmed);
   logged once, and a low trigger's card shows it ("LOW 37% · town mode (F9)").
+- Window size (1.9.11): boxes that don't fit inside config window_size (calibrated at another resolution, e.g. PoE2
+  at 2560x1440 vs PoE1 at 2560x1080) are skipped by FlaskReader (`outside` list, logged at Start); empty crops
+  never crash (was "OpenCV resize !ssize.empty()" error box).
 - Hold log (1.9.10): each kind of hold is logged once (key, e.g. "belt"), the same kind at most every 30 s; the belt
   line reads "Flasks waiting (triggers still work): ..." unless triggers_need_belt.
 - Painted-only areas (1.9.9): if no colour was clicked (liquid_points empty, area made with Paint/Box in), the
