@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1513,7 +1513,8 @@ class FlaskController:
             self._hold("can't read your program's window")
             return
 
-        cal = {k: x for k, x in r.items() if x.calibrated}
+        # only flasks you use count: "Not used" flasks are ignored even if they were calibrated once
+        cal = {k: x for k, x in r.items() if x.calibrated and self.kinds.get(k) != "off"}
         if cal and sum(x.visible for x in cal.values()) < min(BELT_MIN_SEEN, len(cal)):
             missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(cal.items()) if not x.visible)
             why = (f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "

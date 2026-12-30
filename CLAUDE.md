@@ -75,6 +75,7 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   match is left out. Before, such a trigger read 0% forever (Dan's Life trigger).
 - Triggers work on their own (1.9.8): uncalibrated flasks are skipped (blank reading, `calibrated=False`, never
   pressed by their own rules, ignored by the belt check). Start/Test need at least one flask OR one trigger set up.
+- Belt check only counts calibrated flasks whose role isn't "Not used" (1.10.1); a Not used card shows NOT USED.
 - Belt check (1.9.7): fewer than `belt_min_flasks` (Advanced, default 3) flasks recognised = belt hidden -> flasks
   wait, but TRIGGERS KEEP PRESSING (Dan's life/mana triggers stopped at 0-4% because the belt wasn't seen).
   Setting `triggers_need_belt` (default off) makes triggers wait too. Hold log names unrecognised flasks + match %.

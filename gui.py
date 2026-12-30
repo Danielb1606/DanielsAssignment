@@ -2410,6 +2410,8 @@ class App(tk.Tk):
             left = rd.remaining if (card.kind == "utility" and rd.active) else None
             if not rd.calibrated:
                 card.set_state("NOT CALIBRATED", GREY, "skipped - use Calibrate", None)
+            elif card.kind == "off":
+                card.set_state("NOT USED", GREY, "ignored", None)
             elif not rd.visible:
                 card.set_state("NOT VISIBLE", ORANGE, "belt hidden / covered", run, left)
             elif rd.brightness < core.PAUSE_DIM:

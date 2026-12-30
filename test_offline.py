@@ -835,3 +835,21 @@ finally:
     da.DATA_DIR, da.CONFIG_PATH, da.PROFILES_DIR = _old[0], _old[1], _old[2]
     da._ACTIVE.clear(); da._ACTIVE.update(_old[3])
 print("profiles: old setup split by window size, switching, auto-pick, add/copy/delete, shared settings - ok")
+
+# ---- a "Not used" flask that isn't recognised doesn't hide the belt ----
+class TwoUsed(GlobeSim):
+    def read(s):
+        out = {k: da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False) for k in range(1, 6)}
+        out[1] = da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=-0.12)       # calibrated, wrong place, Not used
+        out[4] = da.SlotReading(True, True, False, 1.0, 1.0, None, 1.0)
+        out[5] = da.SlotReading(True, True, False, 1.0, 1.0, None, 1.0)
+        return out
+cfg_u = da.default_config()
+for k, kind in {1: "off", 2: "mana", 3: "mana", 4: "quicksilver", 5: "quicksilver"}.items():
+    da.slot_cfg(cfg_u, k)["kind"] = kind
+tu = TwoUsed(); ulog = []
+uc = da.FlaskController(tu.read, tu.press, clock=tu.now, sleep=tu.sleep, rng=random.Random(1), log=ulog.append,
+                        **da.controller_options(cfg_u))
+uc.run(3)
+assert not any("belt" in m for m in ulog) and "belt" not in uc.hold_reason, ulog
+print("'Not used' flask doesn't count for 'belt not seen' - ok")
