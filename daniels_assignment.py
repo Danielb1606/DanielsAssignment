@@ -1,5 +1,5 @@
 """
-Daniels Assignment
+Daniels Macro Recorder
 ==================
 
 Screen-reading flask controller for a PoE-style UI running in its own window.
@@ -49,7 +49,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-APP = "Daniels Assignment"
+APP = "Daniels Macro Recorder"
 import collections, traceback
 RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "Report a problem"
 
@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.11.0"
+__version__ = "2.0.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -98,6 +98,13 @@ DEFAULT_SETTINGS = {
     "hotkey_toggle": "f7",
     "hotkey_pause": "f8",
     "hotkey_town": "f9",
+    "hotkey_panic": "f10",          # stop every macro + release held keys / buttons
+    "hotkey_record": "f11",         # start / stop recording a macro
+    "hotkey_pick": "ctrl+f11",      # grab the colour under the mouse (while a colour picker is open)
+    "theme": "graphite",
+    "last_page": "flasks",
+    "macros_on": True,
+    "record_keys": True, "record_clicks": True, "record_scroll": True, "record_moves": False,
 }
 # Every number the app uses inside, adjustable under Settings -> Advanced.
 # (setting key, label, help, default, min, max, module variable, factor from setting to variable)
@@ -148,7 +155,9 @@ def apply_advanced(st: dict) -> None:
         g[name] = int(v) if factor == 1 and isinstance(default, int) else v * factor
 
 
-HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Town mode on / off"}
+HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Town mode on / off",
+                "hotkey_panic": "Stop all macros", "hotkey_record": "Record a macro (start / stop)",
+                "hotkey_pick": "Pick the colour under the mouse"}
 MODIFIERS = ("ctrl", "alt", "shift")
 
 
@@ -158,14 +167,16 @@ def vk_to_name(vk: int) -> Optional[str]:
         return chr(vk).lower()
     if 48 <= vk <= 57:
         return chr(vk)
-    if 112 <= vk <= 123:
+    if 112 <= vk <= 135:
         return f"f{vk - 111}"
     if 96 <= vk <= 105:
         return f"num{vk - 96}"
     return {32: "space", 9: "tab", 13: "enter", 8: "backspace", 45: "insert", 46: "delete", 36: "home",
             35: "end", 33: "page_up", 34: "page_down", 37: "left", 38: "up", 39: "right", 40: "down",
             192: "`", 189: "-", 187: "=", 219: "[", 221: "]", 220: "\\", 186: ";", 222: "'", 188: ",",
-            190: ".", 191: "/"}.get(vk)
+            190: ".", 191: "/", 27: "esc", 20: "caps_lock", 44: "print_screen", 145: "scroll_lock", 19: "pause",
+            144: "num_lock", 106: "num_multiply", 107: "num_add", 109: "num_subtract", 110: "num_decimal",
+            111: "num_divide", 91: "win", 92: "win", 93: "menu"}.get(vk)
 
 
 def normalize_hotkey(text: str) -> str:
@@ -202,6 +213,22 @@ def get_settings(cfg: dict) -> dict:
             out[k] = normalize_hotkey(v)
         elif k in out:
             out[k] = v
+    # hotkeys added in newer versions must not take a key the user already uses (e.g. town mode moved to F10)
+    # (plain F12 is reserved by Windows for debuggers - RegisterHotKey docs say not to use it)
+    spare = ["f10", "f11", "ctrl+f11", "ctrl+f10", "ctrl+f12", "shift+f10", "shift+f11", "shift+f12",
+             "ctrl+shift+f10", "ctrl+shift+f11", "ctrl+shift+f12", "f13", "f14", "f15"]
+    taken = {out[k] for k in HOTKEY_NAMES if k in saved and out[k]}
+    taken |= {normalize_hotkey(str(t.get("key", ""))) for t in cfg.get("triggers", []) if t.get("key")}
+    taken |= {normalize_hotkey(str((m.get("start") or {}).get("key", ""))) for m in cfg.get("macros", [])
+              if (m.get("start") or {}).get("key")}
+    taken |= {normalize_hotkey(str(v)) for v in out["keys"].values() if v}
+    taken.discard("")
+    for k in HOTKEY_NAMES:
+        if k in saved:
+            continue
+        if out[k] in taken:
+            out[k] = next((c for c in spare if c not in taken), "")
+        taken.add(out[k])
     apply_advanced(out)
     return out
 
@@ -315,6 +342,7 @@ def default_config() -> dict:
             for s in range(1, 6)
         ],
         "triggers": [],
+        "macros": [],
     }
 
 
@@ -412,7 +440,7 @@ def validate_trigger(t: dict) -> List[str]:
 # Each profile = one complete setup (window, flasks, triggers, globe links, roles, delays) in
 # daniels_assignment_data/profiles/<id>/ (profile.json + its pictures). Shared in config.json:
 # settings (hotkeys, timing, Advanced), the profile list, the active one, and the last one used per window.
-PROFILE_KEYS = ("window_title", "window_size", "screen_origin", "bar_rgb", "slots", "triggers")
+PROFILE_KEYS = ("window_title", "window_size", "screen_origin", "bar_rgb", "slots", "triggers", "macros")
 PROFILES_DIR = DATA_DIR / "profiles"
 _ACTIVE = {"dir": None}
 
@@ -527,7 +555,11 @@ def load_config() -> dict:
     return cfg
 
 
+SAVE_REV = [0]          # bumped on every save, so caches (macros' watch readers) know to re-read
+
+
 def save_config(cfg: dict) -> None:
+    SAVE_REV[0] += 1
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if "profiles" not in cfg:                     # a bare config (old callers / tests): becomes the active profile
         shared = _read_shared()
@@ -2017,11 +2049,11 @@ class WinHotkeyListener:
     def _register(self, u32) -> None:
         for i in range(1, 10):
             u32.UnregisterHotKey(None, i)
-        if self._paused:
-            return
         self.ids = {}
         failed = []
         for i, (combo, name) in enumerate(self.combos.items(), start=1):
+            if self._paused and name != "hotkey_panic":     # paused (typing a key in): only stop-all still works
+                continue
             parts = combo.split("+")
             vk = KeySender.NAME_TO_VK.get(parts[-1])
             if vk is None:
@@ -2143,7 +2175,10 @@ class KeySender:
                   "space": 32, "tab": 9, "enter": 13, "backspace": 8, "insert": 45, "delete": 46, "home": 36,
                   "end": 35, "page_up": 33, "page_down": 34, "left": 37, "up": 38, "right": 39, "down": 40,
                   "`": 192, "-": 189, "=": 187, "[": 219, "]": 221, "\\": 220, ";": 186, "'": 222, ",": 188,
-                  ".": 190, "/": 191, "ctrl": 0x11, "alt": 0x12, "shift": 0x10}
+                  ".": 190, "/": 191, "ctrl": 0x11, "alt": 0x12, "shift": 0x10,
+                  "esc": 27, "caps_lock": 20, "print_screen": 44, "scroll_lock": 145, "pause": 19, "num_lock": 144,
+                  "num_multiply": 106, "num_add": 107, "num_subtract": 109, "num_decimal": 110, "num_divide": 111,
+                  "win": 91, "menu": 93, **{f"f{i}": 111 + i for i in range(13, 25)}}
 
     def _send_vk_win(self, vk: int, up: bool) -> None:
         scan = self._user32.MapVirtualKeyW(vk, 0)

@@ -1,13 +1,73 @@
-# Daniels Assignment - notes for Claude
+# Daniels Macro Recorder - notes for Claude
 
 Read this before changing anything, and update it in the same commit as each change.
 
 ## What it is
-Dan's class project: a Windows tool that watches a PoE-style UI (his own program's UI, NOT the actual
-PoE client) by screen/colour/image detection and presses flask keys. Python 3.12, Tkinter (dark/gold theme),
-OpenCV/NumPy, mss, pynput, ctypes SendInput. Packaged as a one-file PyInstaller exe
-(`DanielsAssignment.exe`), released by GitHub Actions when `__version__` in daniels_assignment.py changes.
-It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assignment_data\` next to the exe).
+Dan's macro program (was "Daniels Assignment", his class project, renamed in 2.0.0). General keyboard/mouse
+macros + recording, plus a Flasks page specialised for flask automation on a PoE-style UI (screen/colour/image
+detection -> key presses). It's a general macro tool, not cheating software: only raise it if a request is
+itself about getting past anti-cheat/detection. Python 3.12, Tkinter, OpenCV/NumPy, mss, pynput, ctypes.
+One-file PyInstaller exe `DanielsMacroRecorder.exe`, released by GitHub Actions (repo
+`Danielb1606/DanielsMacroRecorder`, old name DanielsAssignment redirects) when `__version__` in
+daniels_assignment.py changes. Each release also carries a copy named `DanielsAssignment.exe` so 1.x
+self-updaters (which look for that asset name) can update to 2.x. Python module/file names kept
+(daniels_assignment.py, daniels_assignment_data\) so settings carry over. In Dan's Workshop it's the
+`daniels-assignment` tile at `apps\Daniels Macro Recorder\` (the hub renames the old folder + exe).
+
+## Layout + themes (2.0.0, Dan picked layout "A")
+- Sidebar pages: Flasks, Macros, Watches (= triggers), Activity (log), Settings. Footer status line.
+  Profile + Program window bar above every page. Last page remembered (settings.last_page).
+- 5 themes in themes.py (graphite = default, neon, arcane, ember, terminal); chosen on Settings, saved as
+  settings.theme; the app rebuilds itself (`app.restart` -> launch() loop). gui.apply_theme fills the colour
+  /font globals (BG, PANEL, GOLD, ... FONT_FAMILY, MONO) that every widget uses.
+- **Dan's rule: every change must work in ALL themes.** Never write literal colours or font names in the UI -
+  add a name to every theme in themes.py (test_macros.py checks all themes define every name). Pictures drawn
+  with cv2 use `hex_bgr(<theme name>)`. Text on GREEN/ORANGE/RED = ON_COLOUR (dark in every theme).
+  Tall dialogs scroll (ScrollBody) with their buttons fixed at the bottom; ask_text = themed name prompt.
+
+## Macros (2.0.0) - macros.py (engine, no Tk) + macro_ui.py (pages/dialogs)
+- Stored per profile in config "macros" (PROFILE_KEYS). A macro: id, name, on, start {type, key, block,
+  only_in_window, repress}, steps.
+- Starts: none (Run now only), press (run once), toggle (loop until pressed again), hold (repeat while held),
+  sequence (press steps / hold steps repeated / release steps). Pressed again while running: restart
+  (default) / stop / ignore / queue.
+- Steps: key (tap / down / up, hold range), click (button, tap/down/up, double), move, scroll (v/h), wait
+  (min-max random), text (VkKeyScanW scan codes, Unicode fallback), repeat (count or forever), if (cond ->
+  then / else), wait_until (cond, timeout, then 'if it gives up' steps, optionally stop), run (another macro,
+  depth guard 12), stop.
+- Mouse positions per step: game window / screen / relative / found spot (last 'colour anywhere' match) /
+  where the mouse is.
+- Colour checks: pixel, area colour % (op + value), colour anywhere (min pixels; sets the found spot),
+  an existing watch/globe reading. HSV matching for real colours, RGB tolerance for greys. NOT option.
+  Colours picked from the screen (ScreenPick), typed as hex, or Live pick (hotkey_pick grabs under the mouse).
+- **All output = SendInput hardware scan codes** (Dan: other input types didn't press in the window).
+  Mouse via SendInput ABSOLUTE|VIRTUALDESK. Held keys/buttons are released when a macro stops.
+- Hotkeys: RegisterHotKey when the macro blocks the key (the game doesn't get it); low-level hook only for
+  pass-through keys and mouse buttons (Mouse 3/4/5), installed only while needed. Injected events ignored.
+- Safety: hotkey_panic stops every macro and releases everything. Macros do NOT follow F8/window-in-front/
+  town mode; per-macro "only when the game window is in front" (default off). Macros ON/OFF switch.
+- Recorder (hotkey_record or ● Record): keys, clicks, scroll on; mouse path off by default (Settings).
+  Minimises the app and puts the game in front; clicks on the app itself aren't recorded; releases whose
+  press came before recording are dropped. events_to_steps merges taps/clicks/scroll, keeps waits.
+- New hotkeys never take a key the user already uses - hotkeys, flask keys, watch keys, macro keys
+  (get_settings picks a spare; never plain F12, Windows reserves it). The App saves the picked keys once on
+  first start so they never move later. hotkey_clash refuses keys a flask/watch presses.
+- Engine rules (from the 2.0.0 test round - keep them):
+  - Taps/clicks always send their up, even when stopped mid-way (try/finally); every run ends with
+    release_held(), however it ended. Recordings that end with a key down get its release added.
+  - MacroManager.stop never joins from hotkey/hook threads (a slow hook callback gets the hook removed by
+    Windows); only stop_all waits briefly. stop_all blocks new starts while it runs.
+  - Every loop pass takes >= 10 ms (`_pace`), repeated log lines once per run (`say_once`) - no 100% CPU.
+  - "Run another macro (don't wait)" carries a chain: a macro is never re-started by one it started.
+  - Runs use a deep copy of the macro and remember their own mode (editing while running is safe).
+  - A macro that presses its own start key goes through the hook (RegisterHotKey would eat its presses).
+  - 'Only when the game is in front' decides starting only; stopping always works.
+  - Watch/globe readers are re-read after any save_config (core.SAVE_REV).
+  - timeBeginPeriod(1) so waits are exact on Windows; relative moves are done as exact absolute moves.
+- Pausing hotkeys (typing a key into a dialog): `app.pause_hotkeys(on)`; the stop-all key keeps working.
+  Key capture always un-pauses (dialog closed, page changed, 15 s timeout).
+- `app.reload_cfg()` whenever the config is re-read: the Macros page edits lists inside self.cfg.
+- The App's `_tick` always reschedules itself, even after an error.
 
 ## Profiles (1.10.0, Dan picked "option C")
 - Each profile = a complete setup: window_title/size/origin, bar_rgb, slots (boxes, roles, delays, globe links,
@@ -122,4 +182,5 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
 - Never delete whole repos.
 
 ## Checks
+`python test_macros.py` (macro engine, recorder, themes) also runs in CI.
 `python test_offline.py flasks.png` and `python test_updater.py` (both run in CI before the build).

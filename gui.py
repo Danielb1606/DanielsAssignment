@@ -1,4 +1,4 @@
-"""Daniels Assignment - desktop app (Tkinter)."""
+"""Daniels Macro Recorder - desktop app (Tkinter)."""
 
 from __future__ import annotations
 
@@ -19,24 +19,26 @@ import daniels_assignment as core
 import updater
 
 # ---------------------------------------------------------------- theme
-BG = "#14110e"
-PANEL = "#201b16"
-PANEL_2 = "#2a231c"
-BORDER = "#3a3026"
-GOLD = "#c9a45c"
-TEXT = "#ece4d4"
-MUTED = "#9c917f"
-GREEN = "#3fae5a"
-RED = "#c94a43"
-ORANGE = "#d9822b"
-YELLOW = "#f2cf86"
-GREY = "#4a4339"
+# Every colour and font comes from themes.py (apply_theme fills these names before the window is
+# built), so anything new works in all 5 themes. Never write a colour as "#rrggbb" here - add a name
+# to themes.py instead.
+import themes
 
-TITLE_FONT = ("Segoe UI Semibold", 20)
-H_FONT = ("Segoe UI Semibold", 11)
-FONT = ("Segoe UI", 10)
-SMALL = ("Segoe UI", 9)
-PILL_FONT = ("Segoe UI Semibold", 11)
+BG = PANEL = PANEL_2 = BORDER = GOLD = TEXT = MUTED = GREEN = RED = ORANGE = YELLOW = GREY = ""
+ON_ACCENT = ON_COLOUR = ACCENT_HOVER = NORMAL_HOVER = RED_HOVER = GREEN_HOVER = IMG_BG = SELECT = ""
+ACCENT_DARK = INFO = BLUE = STEP_KEY = STEP_MOUSE = STEP_WAIT = STEP_COND = STEP_LOOP = STEP_START = ""
+FONT_FAMILY = FONT_BOLD = MONO = ""
+TITLE_FONT = H_FONT = FONT = SMALL = PILL_FONT = None
+
+
+def apply_theme(name: str) -> None:
+    g = globals()
+    g.update(themes.palette(name))
+    g.update(TITLE_FONT=(FONT_BOLD, 20), H_FONT=(FONT_BOLD, 11), FONT=(FONT_FAMILY, 10), SMALL=(FONT_FAMILY, 9),
+             PILL_FONT=(FONT_BOLD, 11))
+
+
+apply_theme(themes.DEFAULT)
 
 THUMB_W, THUMB_H = 120, 165
 KIND_LABEL = core.KIND_NAMES
@@ -44,6 +46,12 @@ KIND_LABEL = core.KIND_NAMES
 
 MODIFIER_KEYSYMS = ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Meta_L", "Meta_R",
                     "Caps_Lock", "Win_L", "Win_R", "Super_L", "Super_R")
+
+
+def hex_bgr(name_hex: str) -> tuple:
+    """A theme colour ('#rrggbb') as an OpenCV BGR tuple - for pictures drawn with cv2."""
+    h = name_hex.lstrip("#")
+    return (int(h[4:6], 16), int(h[2:4], 16), int(h[0:2], 16))
 
 
 def combo_from_event(e) -> str:
@@ -73,10 +81,10 @@ def to_photo(bgr: np.ndarray, max_w: int, max_h: int, upscale=True) -> tk.PhotoI
 
 def button(parent, text, cmd, kind="normal", **kw):
     colours = {
-        "normal": (PANEL_2, TEXT, "#3a3128"),
-        "primary": (GOLD, "#1a140c", "#dcb873"),
-        "danger": (RED, "white", "#d9605a"),
-        "go": (GREEN, "white", "#4fc46b"),
+        "normal": (PANEL_2, TEXT, NORMAL_HOVER),
+        "primary": (GOLD, ON_ACCENT, ACCENT_HOVER),
+        "danger": (RED, ON_COLOUR, RED_HOVER),
+        "go": (GREEN, ON_COLOUR, GREEN_HOVER),
         "ghost": (PANEL, MUTED, PANEL_2),
     }[kind]
     b = tk.Label(parent, text=text, bg=colours[0], fg=colours[1], font=kw.pop("font", H_FONT),
@@ -105,9 +113,9 @@ def button(parent, text, cmd, kind="normal", **kw):
 
 def set_button(b, text=None, kind=None, enabled=None):
     if kind:
-        b._colours = {"normal": (PANEL_2, TEXT, "#3a3128"), "primary": (GOLD, "#1a140c", "#dcb873"),
-                      "danger": (RED, "white", "#d9605a"), "ghost": (PANEL, MUTED, PANEL_2),
-                      "go": (GREEN, "white", "#4fc46b")}[kind]
+        b._colours = {"normal": (PANEL_2, TEXT, NORMAL_HOVER), "primary": (GOLD, ON_ACCENT, ACCENT_HOVER),
+                      "danger": (RED, ON_COLOUR, RED_HOVER), "ghost": (PANEL, MUTED, PANEL_2),
+                      "go": (GREEN, ON_COLOUR, GREEN_HOVER)}[kind]
     if text is not None:
         b.config(text=text)
     if enabled is not None:
@@ -277,7 +285,7 @@ class Loupe:
         if not (0 <= ix < w and 0 <= iy < h):
             return
         R, Z = self.R, self.Z
-        pad = cv2.copyMakeBorder(img, R, R, R, R, cv2.BORDER_CONSTANT, value=(12, 10, 8))
+        pad = cv2.copyMakeBorder(img, R, R, R, R, cv2.BORDER_CONSTANT, value=hex_bgr(IMG_BG))
         crop = pad[iy:iy + 2 * R + 1, ix:ix + 2 * R + 1]
         size = (2 * R + 1) * Z
         self._photo = to_photo(crop, size, size)
@@ -285,7 +293,7 @@ class Loupe:
         # sit in the corner furthest from the cursor so it never covers what you're aiming at
         x0 = 8 if e.x > cw / 2 else max(8, cw - size - 8)
         y0 = 8 if e.y > ch / 2 else max(8, ch - size - 34)
-        self.c.create_rectangle(x0 - 3, y0 - 3, x0 + size + 3, y0 + size + 29, fill="#0c0a08", outline=GOLD,
+        self.c.create_rectangle(x0 - 3, y0 - 3, x0 + size + 3, y0 + size + 29, fill=IMG_BG, outline=GOLD,
                                 width=2, tags="loupe")
         self.c.create_image(x0, y0, image=self._photo, anchor="nw", tags="loupe")
         cx, cy = x0 + R * Z, y0 + R * Z
@@ -313,13 +321,13 @@ class HandFix:
         row.pack(fill="x", padx=12, pady=(0, 8))
         tk.Label(row, text="Fix by hand", bg=PANEL, fg=GOLD, font=H_FONT, width=10, anchor="w").pack(side="left")
         for val, label in self.TOOLS:
-            tk.Radiobutton(row, text=label, value=val, variable=self.tool, bg=PANEL, fg=TEXT, selectcolor="#6b5222",
+            tk.Radiobutton(row, text=label, value=val, variable=self.tool, bg=PANEL, fg=TEXT, selectcolor=SELECT,
                            activebackground=PANEL_2, activeforeground=TEXT, font=FONT, highlightthickness=0,
                            indicatoron=False, padx=8, pady=2, relief="flat", offrelief="flat", cursor="hand2",
                            command=lambda: self.on_change(False)).pack(side="left", padx=(0, 4))
         tk.Label(row, text="Brush", bg=PANEL, fg=MUTED, font=SMALL).pack(side="left", padx=(10, 4))
         for n in (1, 2, 3):
-            tk.Radiobutton(row, text=f"{n}px", value=n, variable=self.size, bg=PANEL, fg=TEXT, selectcolor="#6b5222",
+            tk.Radiobutton(row, text=f"{n}px", value=n, variable=self.size, bg=PANEL, fg=TEXT, selectcolor=SELECT,
                            activebackground=PANEL, activeforeground=TEXT, font=SMALL, highlightthickness=0,
                            indicatoron=False, padx=5, pady=1, relief="flat", offrelief="flat").pack(side="left")
         self.clear_btn = button(row, "Clear fixes", self.clear, kind="ghost", font=SMALL, pady=2)
@@ -381,7 +389,7 @@ class FlaskCard(tk.Frame):
         # A Label's width/height are in text characters unless it shows an
         # image, so it always shows one: a blank placeholder until calibrated.
         self._blank = tk.PhotoImage(width=THUMB_W, height=THUMB_H)
-        self.canvas = tk.Label(self, bg="#0c0a08", image=self._blank, borderwidth=0)
+        self.canvas = tk.Label(self, bg=IMG_BG, image=self._blank, borderwidth=0)
         self.canvas.pack(padx=10)
         self.pill = tk.Label(self, text="NOT CALIBRATED", bg=GREY, fg=TEXT, font=PILL_FONT, pady=4)
         self.pill.pack(fill="x", padx=10, pady=(8, 2))
@@ -398,8 +406,8 @@ class FlaskCard(tk.Frame):
     def show_image(self, bgr: Optional[np.ndarray], note: str = "no picture") -> None:
         if bgr is None or bgr.size == 0:
             # an honest empty tile instead of black or an old picture
-            tile = np.full((THUMB_H, THUMB_W, 3), (14, 16, 18), np.uint8)
-            cv2.rectangle(tile, (6, 6), (THUMB_W - 7, THUMB_H - 7), (48, 52, 56), 1)
+            tile = np.full((THUMB_H, THUMB_W, 3), hex_bgr(IMG_BG), np.uint8)
+            cv2.rectangle(tile, (6, 6), (THUMB_W - 7, THUMB_H - 7), hex_bgr(BORDER), 1)
             words = note.split()
             lines, cur = [], ""
             for w_ in words:
@@ -412,7 +420,7 @@ class FlaskCard(tk.Frame):
             for i, ln in enumerate(lines):
                 (tw, _), _ = cv2.getTextSize(ln, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
                 cv2.putText(tile, ln, ((THUMB_W - tw) // 2, y0 + 18 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
-                            (120, 128, 136), 1, cv2.LINE_AA)
+                            hex_bgr(MUTED), 1, cv2.LINE_AA)
             self._photo = to_photo(tile, THUMB_W, THUMB_H)
             self.canvas.config(image=self._photo)
             return
@@ -421,7 +429,7 @@ class FlaskCard(tk.Frame):
         sc = min(THUMB_W / w, THUMB_H / h)
         small = cv2.resize(bgr, (max(1, int(w * sc)), max(1, int(h * sc))),
                            interpolation=cv2.INTER_NEAREST if sc > 1 else cv2.INTER_AREA)
-        tile = np.full((THUMB_H, THUMB_W, 3), (8, 10, 12), np.uint8)
+        tile = np.full((THUMB_H, THUMB_W, 3), hex_bgr(IMG_BG), np.uint8)
         y, x = (THUMB_H - small.shape[0]) // 2, (THUMB_W - small.shape[1]) // 2
         tile[y:y + small.shape[0], x:x + small.shape[1]] = small
         self._photo = to_photo(tile, THUMB_W, THUMB_H)
@@ -429,7 +437,8 @@ class FlaskCard(tk.Frame):
 
     def set_state(self, label: str, colour: str, detail: str = "", running: Optional[bool] = None,
                   left: Optional[float] = None) -> None:
-        self.pill.config(text=label, bg=colour)
+        # dark text on the bright state colours, light text on the grey ones (readable in every theme)
+        self.pill.config(text=label, bg=colour, fg=TEXT if colour in (GREY, PANEL, PANEL_2, BORDER) else ON_COLOUR)
         self.config(highlightbackground=colour if colour != GREY else BORDER)
         self.detail.config(text=detail)
         if self.run_pill is not None:
@@ -437,7 +446,7 @@ class FlaskCard(tk.Frame):
                 self.run_pill.config(text="—", bg=PANEL, fg=MUTED, highlightbackground=GREY)
             elif running:
                 txt = "RUNNING" if left is None else f"RUNNING · {left:.0%} left"
-                self.run_pill.config(text=txt, bg=YELLOW, fg="#1a140c", highlightbackground=YELLOW)
+                self.run_pill.config(text=txt, bg=YELLOW, fg=ON_ACCENT, highlightbackground=YELLOW)
             else:
                 self.run_pill.config(text="not running", bg=PANEL, fg=MUTED, highlightbackground=GREY)
 
@@ -618,11 +627,11 @@ class CalibrationDialog(tk.Toplevel):
         top.pack(fill="x", padx=16, pady=(14, 6))
         self.step_lbl = tk.Label(top, text="", bg=BG, fg=GOLD, font=H_FONT)
         self.step_lbl.pack(anchor="w")
-        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=("Segoe UI", 12), justify="left",
+        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=(FONT_FAMILY, 12), justify="left",
                               wraplength=760)
         self.instr.pack(anchor="w", pady=(2, 0))
 
-        self.canvas = tk.Canvas(self, bg="#0c0a08", highlightthickness=0, cursor="crosshair")
+        self.canvas = tk.Canvas(self, bg=IMG_BG, highlightthickness=0, cursor="crosshair")
         self.canvas.pack(padx=16, pady=6)
         self.canvas.bind("<ButtonPress-1>", self._down)
         self.canvas.bind("<B1-Motion>", self._drag)
@@ -639,7 +648,7 @@ class CalibrationDialog(tk.Toplevel):
         self.sim_var = tk.IntVar(value=core.DEFAULT_SIMILARITY)
         st = ttk.Style(self)
         st.configure("Gold.Horizontal.TScale", troughcolor=PANEL_2, background=GOLD, bordercolor=BORDER,
-                     lightcolor=GOLD, darkcolor="#a8853f", sliderthickness=18)
+                     lightcolor=GOLD, darkcolor=ACCENT_DARK, sliderthickness=18)
         self.slider = ttk.Scale(r1, from_=1, to=100, orient="horizontal", length=340,
                                 style="Gold.Horizontal.TScale",
                                 command=lambda v: self._slider_moved(v))
@@ -707,7 +716,7 @@ class CalibrationDialog(tk.Toplevel):
         self.canvas.create_rectangle(x0, y0, x1, y1, outline=colour, width=width, dash=dash, tags=tag)
         if label:
             self.canvas.create_text(x0 + 4, y0 + 2, text=label, anchor="nw", fill=colour,
-                                    font=("Segoe UI Semibold", 11), tags=tag)
+                                    font=(FONT_BOLD, 11), tags=tag)
 
     # -- steps ----------------------------------------------------------------
     def _render(self) -> None:
@@ -983,10 +992,10 @@ class ReviewDialog(tk.Toplevel):
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=16, pady=(14, 6))
         tk.Label(top, text="Check the flasks", bg=BG, fg=GOLD, font=TITLE_FONT).pack(anchor="w")
-        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=("Segoe UI", 12), justify="left", wraplength=900)
+        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=(FONT_FAMILY, 12), justify="left", wraplength=900)
         self.instr.pack(anchor="w", pady=(2, 0))
 
-        self.canvas = tk.Canvas(self, bg="#0c0a08", highlightthickness=0, cursor="hand2")
+        self.canvas = tk.Canvas(self, bg=IMG_BG, highlightthickness=0, cursor="hand2")
         self.canvas.pack(padx=16, pady=6)
         self.canvas.bind("<ButtonPress-1>", self._click)
 
@@ -1044,7 +1053,7 @@ class ReviewDialog(tk.Toplevel):
             self.canvas.create_rectangle((bx - x0) * sc, (by - y0) * sc, (bx + bw - x0) * sc, (by + bh - y0) * sc,
                                          outline=col, width=3 if e.get("unsure") else 2)
             self.canvas.create_text((bx - x0) * sc + 6, (by - y0) * sc + 4, anchor="nw", text=str(slot),
-                                    fill=col, font=("Segoe UI Semibold", 13))
+                                    fill=col, font=(FONT_BOLD, 13))
             if e.get("bar_box"):
                 bx, by, bw, bh = e["bar_box"]
                 self.canvas.create_rectangle((bx - x0) * sc, (by - y0) * sc, (bx + bw - x0) * sc,
@@ -1148,7 +1157,7 @@ class TriggerEditDialog(tk.Toplevel):
         r = row("Key to press")
         self.key_val = self.t["key"]
         self.key_lbl = tk.Label(r, text=core.hotkey_label(self.key_val), bg=PANEL_2, fg=TEXT,
-                                font=("Segoe UI Semibold", 10), width=16, pady=3)
+                                font=(FONT_BOLD, 10), width=16, pady=3)
         self.key_lbl.pack(side="left")
         button(r, "Change", self._record, font=SMALL, pady=3).pack(side="left", padx=8)
         self._recording = False
@@ -1161,7 +1170,7 @@ class TriggerEditDialog(tk.Toplevel):
         tk.Label(r, text="re-arms for the next time", bg=PANEL, fg=MUTED, font=SMALL).pack(side="left", padx=8)
         r = row("Keep pressing until it's back")
         self.repeat = tk.BooleanVar(value=bool(self.t.get("repeat", True)))
-        tk.Checkbutton(r, variable=self.repeat, bg=PANEL, selectcolor=PANEL_2, activebackground=PANEL,
+        tk.Checkbutton(r, variable=self.repeat, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
                        highlightthickness=0).pack(side="left")
         tk.Label(r, text="(off = press once each time)", bg=PANEL, fg=MUTED, font=SMALL).pack(side="left")
         r = row("Repeat every - min (ms)")
@@ -1171,7 +1180,7 @@ class TriggerEditDialog(tk.Toplevel):
         tk.Label(r, text="random in this range", bg=PANEL, fg=MUTED, font=SMALL).pack(side="left", padx=8)
         r = row("Enabled")
         self.enabled = tk.BooleanVar(value=bool(self.t.get("enabled", True)))
-        tk.Checkbutton(r, variable=self.enabled, bg=PANEL, selectcolor=PANEL_2, activebackground=PANEL,
+        tk.Checkbutton(r, variable=self.enabled, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
                        highlightthickness=0).pack(side="left")
         tk.Label(f, text="The first press waits the normal press delay; key hold time is the same as the flasks'.",
                  bg=PANEL, fg=MUTED, font=SMALL).pack(anchor="w", padx=12, pady=(2, 10))
@@ -1187,7 +1196,7 @@ class TriggerEditDialog(tk.Toplevel):
 
     def _record(self):
         self._recording = True
-        self.key_lbl.config(text="Press keys… (Esc cancels)", bg=GOLD, fg="#1a140c")
+        self.key_lbl.config(text="Press keys… (Esc cancels)", bg=GOLD, fg=ON_ACCENT)
         self.focus_set()
 
     def _on_key(self, e):
@@ -1247,9 +1256,9 @@ class TriggerCalibDialog(tk.Toplevel):
         top.pack(fill="x", padx=16, pady=(14, 6))
         self.step_lbl = tk.Label(top, text="", bg=BG, fg=GOLD, font=H_FONT)
         self.step_lbl.pack(anchor="w")
-        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=("Segoe UI", 12), justify="left", wraplength=760)
+        self.instr = tk.Label(top, text="", bg=BG, fg=TEXT, font=(FONT_FAMILY, 12), justify="left", wraplength=760)
         self.instr.pack(anchor="w")
-        self.canvas = tk.Canvas(self, bg="#0c0a08", highlightthickness=0, cursor="crosshair")
+        self.canvas = tk.Canvas(self, bg=IMG_BG, highlightthickness=0, cursor="crosshair")
         self.canvas.pack(padx=16, pady=6)
         self.canvas.bind("<ButtonPress-1>", self._down)
         self.canvas.bind("<B1-Motion>", self._drag)
@@ -1286,7 +1295,7 @@ class TriggerCalibDialog(tk.Toplevel):
         self.next_btn.pack(side="right")
         st = ttk.Style(self)
         st.configure("Gold.Horizontal.TScale", troughcolor=PANEL_2, background=GOLD, bordercolor=BORDER,
-                     lightcolor=GOLD, darkcolor="#a8853f", sliderthickness=18)
+                     lightcolor=GOLD, darkcolor=ACCENT_DARK, sliderthickness=18)
         self._drag0 = None
         self._render()
 
@@ -1440,7 +1449,7 @@ class TriggerRow(tk.Frame):
         super().__init__(parent, bg=PANEL, highlightthickness=2, highlightbackground=BORDER)
         self.app, self.tid = app, trig["id"]
         self._blank = tk.PhotoImage(width=64, height=64)
-        self.img = tk.Label(self, image=self._blank, bg="#0c0a08", borderwidth=0)
+        self.img = tk.Label(self, image=self._blank, bg=IMG_BG, borderwidth=0)
         self.img.pack(side="left", padx=8, pady=8)
         mid = tk.Frame(self, bg=PANEL)
         mid.pack(side="left", fill="both", expand=True, padx=4, pady=6)
@@ -1476,7 +1485,7 @@ class TriggerRow(tk.Frame):
         if not trig.get("enabled", True):
             self.pill.config(text="OFF", bg=GREY, fg=TEXT)
         elif not (trig.get("box") and core.trigger_ref_path(trig["id"]).exists()):
-            self.pill.config(text="NOT SET UP - Calibrate", bg=ORANGE, fg="white")
+            self.pill.config(text="NOT SET UP - Calibrate", bg=ORANGE, fg=ON_COLOUR)
         elif not live or value is None:
             self.pill.config(text="ready", bg=GREY, fg=TEXT)
         else:
@@ -1490,15 +1499,15 @@ class TriggerRow(tk.Frame):
             if low and hold and not testing:
                 short = next((v for k, v in (("town", "town mode (F9)"), ("F8", "paused (F8)"), ("belt", "belt not seen"),
                                              ("dimmed", "program paused"), ("window", "window not read")) if k in hold), "on hold")
-                self.pill.config(text=f"LOW {value:.0f}% · {short}", bg=ORANGE, fg="white")
+                self.pill.config(text=f"LOW {value:.0f}% · {short}", bg=ORANGE, fg=ON_COLOUR)
             elif low and gone is False and not testing:
-                self.pill.config(text=f"LOW {value:.0f}% · waiting", bg=ORANGE, fg="white")
+                self.pill.config(text=f"LOW {value:.0f}% · waiting", bg=ORANGE, fg=ON_COLOUR)
             elif gone:
                 verb = "would press" if testing else "pressing"
-                self.pill.config(text=f"GONE {value:.0f}% · {verb} {core.hotkey_label(trig['key'])}", bg=RED, fg="white")
+                self.pill.config(text=f"GONE {value:.0f}% · {verb} {core.hotkey_label(trig['key'])}", bg=RED, fg=ON_COLOUR)
             else:
                 self.pill.config(text=f"SHOWING {value:.0f}%", bg=GREEN if value >= trig["rearm_above"] else ORANGE,
-                                 fg="white")
+                                 fg=ON_COLOUR)
 
 
 # ================================================================ report dialog
@@ -1519,8 +1528,8 @@ def show_report(parent) -> None:
     for r in results:
         row = tk.Frame(rows, bg=PANEL, highlightthickness=1, highlightbackground=GREEN if r["ok"] else ORANGE)
         row.pack(fill="x", pady=4)
-        tk.Label(row, text="✓" if r["ok"] else "!", bg=GREEN if r["ok"] else ORANGE, fg="white",
-                 font=("Segoe UI Semibold", 14), width=3).pack(side="left", fill="y")
+        tk.Label(row, text="✓" if r["ok"] else "!", bg=GREEN if r["ok"] else ORANGE, fg=ON_COLOUR,
+                 font=(FONT_BOLD, 14), width=3).pack(side="left", fill="y")
         txt = tk.Frame(row, bg=PANEL)
         txt.pack(side="left", padx=10, pady=6, anchor="w")
         title = f"Flask {r['slot']}  ·  {KIND_LABEL[r['kind']]}"
@@ -1538,7 +1547,7 @@ def show_report(parent) -> None:
         pv = tk.Frame(body, bg=BG)
         pv.pack(side="left", padx=(18, 0), anchor="n")
         win._photo = to_photo(cv2.imread(str(prev_path)), 460, 360)
-        tk.Label(pv, image=win._photo, bg="#0c0a08").pack()
+        tk.Label(pv, image=win._photo, bg=IMG_BG).pack()
         tk.Label(pv, text="Pink = the top of the liquid it checks for FULL.\nOrange = where it looks for timer bars.",
                  bg=BG, fg=MUTED, font=SMALL, justify="left").pack(anchor="w", pady=6)
 
@@ -1549,6 +1558,70 @@ def show_report(parent) -> None:
 
 
 # ================================================================ settings dialog
+def ask_text(parent, prompt: str, initial: str = "") -> Optional[str]:
+    """A small themed 'type a name' box (the system one ignores the theme). None = cancelled."""
+    d = tk.Toplevel(parent, bg=BG)
+    d.title(core.APP)
+    d.transient(parent)
+    d.resizable(False, False)
+    out = {"v": None}
+    tk.Label(d, text=prompt, bg=BG, fg=TEXT, font=FONT).pack(anchor="w", padx=18, pady=(14, 6))
+    v = tk.StringVar(value=initial)
+    e = tk.Entry(d, textvariable=v, width=34, bg=PANEL_2, fg=TEXT, insertbackground=TEXT, relief="flat", font=FONT,
+                 highlightthickness=1, highlightbackground=BORDER, highlightcolor=GOLD)
+    e.pack(padx=18, ipady=3, fill="x")
+    bar = tk.Frame(d, bg=BG)
+    bar.pack(fill="x", padx=18, pady=12)
+
+    def ok(_e=None):
+        out["v"] = v.get()
+        d.destroy()
+    button(bar, "OK", ok, kind="primary").pack(side="right")
+    button(bar, "Cancel", d.destroy).pack(side="right", padx=8)
+    e.bind("<Return>", ok)
+    d.bind("<Escape>", lambda _e: d.destroy())
+    d.update_idletasks()
+    try:
+        d.geometry(f"+{parent.winfo_rootx() + 120}+{parent.winfo_rooty() + 120}")
+    except tk.TclError:
+        pass
+    e.focus_set()
+    e.select_range(0, "end")
+    d.grab_set()
+    parent.wait_window(d)
+    return out["v"]
+
+
+class ScrollBody(tk.Frame):
+    """A vertically scrolling area (for dialogs that can be taller than the screen). Put widgets in .inner."""
+
+    def __init__(self, parent, bg, max_h: int):
+        super().__init__(parent, bg=bg)
+        self.max_h = max_h
+        self.cv = tk.Canvas(self, bg=bg, highlightthickness=0, borderwidth=0)
+        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.cv.yview, style="Vertical.TScrollbar")
+        self.inner = tk.Frame(self.cv, bg=bg)
+        self._win = self.cv.create_window(0, 0, window=self.inner, anchor="nw")
+        self.cv.configure(yscrollcommand=self.sb.set)
+        self.cv.pack(side="left", fill="both", expand=True)
+        self.inner.bind("<Configure>", self._fit)
+        self.cv.bind("<Configure>", lambda e: self.cv.itemconfigure(self._win, width=e.width))
+        self.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._wheel))
+        self.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"))
+
+    def _fit(self, _e=None):
+        w, h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
+        self.cv.configure(width=w, height=min(h, self.max_h), scrollregion=(0, 0, w, h))
+        if h > self.max_h:
+            self.sb.pack(side="right", fill="y")
+        else:
+            self.sb.pack_forget()
+
+    def _wheel(self, e):
+        if self.cv.winfo_exists() and self.inner.winfo_reqheight() > self.max_h:
+            self.cv.yview_scroll(-int(e.delta / 120), "units")
+
+
 class SettingsDialog(tk.Toplevel):
     FIELDS = [
         # key, label, help
@@ -1575,9 +1648,15 @@ class SettingsDialog(tk.Toplevel):
         self.saved = False
         st = core.get_settings(cfg)
 
-        tk.Label(self, text="Settings", bg=BG, fg=GOLD, font=TITLE_FONT).pack(anchor="w", padx=20, pady=(16, 0))
+        # buttons stay at the bottom; the sections scroll when the dialog would be taller than the screen
+        bottom = tk.Frame(self, bg=BG)
+        bottom.pack(side="bottom", fill="x")
+        self.body = ScrollBody(self, BG, max(300, self.winfo_screenheight() - 190))
+        self.body.pack(side="top", fill="both", expand=True)
+        b = self.body.inner
+        tk.Label(b, text="Settings", bg=BG, fg=GOLD, font=TITLE_FONT).pack(anchor="w", padx=20, pady=(16, 0))
         if running:
-            tk.Label(self, text="Changes apply the next time you press Start.", bg=BG, fg=ORANGE,
+            tk.Label(b, text="Changes apply the next time you press Start.", bg=BG, fg=ORANGE,
                      font=SMALL).pack(anchor="w", padx=20)
 
         # keys
@@ -1592,7 +1671,7 @@ class SettingsDialog(tk.Toplevel):
             tk.Label(col, text=f"{slot} · {kind}", bg=PANEL, fg=MUTED, font=SMALL).pack(anchor="w")
             v = tk.StringVar(value=st["keys"][slot])
             e = tk.Entry(col, textvariable=v, width=4, bg=PANEL_2, fg=TEXT, insertbackground=TEXT,
-                         relief="flat", font=("Segoe UI Semibold", 12), justify="center",
+                         relief="flat", font=(FONT_BOLD, 12), justify="center",
                          highlightthickness=1, highlightbackground=BORDER, highlightcolor=GOLD)
             e.pack(anchor="w", ipady=3)
             self.key_vars[slot] = v
@@ -1630,7 +1709,7 @@ class SettingsDialog(tk.Toplevel):
             r.pack(fill="x", pady=3)
             tk.Label(r, text=name, bg=PANEL, fg=TEXT, font=FONT, width=34, anchor="w").pack(side="left")
             lbl = tk.Label(r, text=core.hotkey_label(self.hk_vals[key]), bg=PANEL_2, fg=TEXT,
-                           font=("Segoe UI Semibold", 10), width=16, pady=3)
+                           font=(FONT_BOLD, 10), width=16, pady=3)
             lbl.pack(side="left")
             self.hk_lbls[key] = lbl
             button(r, "Change", lambda k=key: self._record(k), font=SMALL, pady=3).pack(side="left", padx=(8, 4))
@@ -1656,9 +1735,9 @@ class SettingsDialog(tk.Toplevel):
                        bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL, activeforeground=TEXT,
                        font=FONT, highlightthickness=0).pack(anchor="w")
 
-        self.err = tk.Label(self, text="", bg=BG, fg=RED, font=FONT, justify="left")
+        self.err = tk.Label(bottom, text="", bg=BG, fg=RED, font=FONT, justify="left", wraplength=700)
         self.err.pack(anchor="w", padx=20)
-        bar = tk.Frame(self, bg=BG)
+        bar = tk.Frame(bottom, bg=BG)
         bar.pack(fill="x", padx=20, pady=(6, 16))
         button(bar, "Reset to defaults", self._reset, kind="ghost").pack(side="left")
         button(bar, "Save", self._save, kind="primary").pack(side="right")
@@ -1666,7 +1745,7 @@ class SettingsDialog(tk.Toplevel):
         button(bar, "Advanced…", self._advanced, kind="ghost").pack(side="left")
 
     def _section(self, title):
-        f = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        f = tk.Frame(self.body.inner, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         f.pack(fill="x", padx=20, pady=(12, 0))
         tk.Label(f, text=title, bg=PANEL, fg=GOLD, font=H_FONT).pack(anchor="w", padx=12, pady=(8, 2))
         inner = tk.Frame(f, bg=PANEL)
@@ -1678,7 +1757,7 @@ class SettingsDialog(tk.Toplevel):
         self._recording = key
         for k, l in self.hk_lbls.items():
             l.config(text=core.hotkey_label(self.hk_vals[k]), bg=PANEL_2)
-        self.hk_lbls[key].config(text="Press keys…", bg=GOLD, fg="#1a140c")
+        self.hk_lbls[key].config(text="Press keys…", bg=GOLD, fg=ON_ACCENT)
         self.focus_set()
 
     def _set_hotkey(self, key, combo):
@@ -1720,6 +1799,13 @@ class SettingsDialog(tk.Toplevel):
                 self.err.config(text=f"“{v.get()}” isn't a whole number.")
                 return None
         problems = core.validate_settings(st)
+        import macros as mc
+        for k in core.HOTKEY_NAMES:                      # a macro already starts on this key?
+            combo = core.normalize_hotkey(st.get(k, ""))
+            m = next((m for m in self.cfg.get("macros", []) if combo and mc.start_key(m) == combo), None)
+            if m:
+                problems.append(f"{core.hotkey_label(combo)} ({core.HOTKEY_NAMES[k]}) already starts the macro "
+                                f"“{m.get('name', '')}”. Pick another key, or change the macro's key.")
         if problems:
             self.err.config(text="\n".join(problems))
             return None
@@ -1754,7 +1840,7 @@ class SettingsDialog(tk.Toplevel):
                     parent.log_q.put(f"Test keys: pressed '{st['keys'][str(slot)]}' (flask {slot}).")
                     time.sleep(1)
                 parent.log_q.put("Test keys finished. If nothing happened in your program, try another "
-                                 "'How keys are sent' option, or run Daniels Assignment as administrator.")
+                                 "'How keys are sent' option, or run Daniels Macro Recorder as administrator.")
             except Exception as e:
                 parent.log_q.put(f"Test keys error: {e}")
 
@@ -1778,7 +1864,7 @@ class SettingsDialog(tk.Toplevel):
         st = self._collect()
         if st is None:
             return
-        self.cfg["settings"] = st
+        self.cfg["settings"] = {**self.cfg.get("settings", {}), **st}   # keep settings this dialog doesn't show
         core.save_config(self.cfg)
         self.saved = True
         self.destroy()
@@ -1856,7 +1942,7 @@ class CompactBar(tk.Toplevel):
         self.attributes("-topmost", True)
         inner = tk.Frame(self, bg=PANEL)
         inner.pack(padx=1, pady=1)
-        grip = tk.Label(inner, text="⠿", bg=PANEL, fg=MUTED, font=("Segoe UI", 14), cursor="fleur")
+        grip = tk.Label(inner, text="⠿", bg=PANEL, fg=MUTED, font=(FONT_FAMILY, 14), cursor="fleur")
         grip.pack(side="left", padx=(8, 4))
         self.canvas = tk.Canvas(inner, width=5 * (self.DOT + 8), height=self.DOT + 8, bg=PANEL,
                                 highlightthickness=0)
@@ -1904,7 +1990,7 @@ class CompactBar(tk.Toplevel):
             ring = YELLOW if (rd is not None and rd.active) else PANEL
             c.create_oval(x - 2, y - 2, x + d + 2, y + d + 2, outline=ring, width=3)
             c.create_oval(x, y, x + d, y + d, fill=fill, outline="")
-            c.create_text(x + d / 2, y + d / 2, text=str(slot), fill="white", font=("Segoe UI Semibold", 9))
+            c.create_text(x + d / 2, y + d / 2, text=str(slot), fill=ON_COLOUR, font=(FONT_BOLD, 9))
         self.status.config(text=status, fg=colour)
         set_button(self.run_btn, text="■" if mode == "run" else "▶",
                    kind="danger" if mode == "run" else "go",
@@ -1930,10 +2016,25 @@ class App(tk.Tk):
         self.log_q: "queue.Queue[str]" = queue.Queue()
         self.engine = Engine(self.log_q)
         self.cfg = core.load_config()
+        # hotkeys added in 2.0 get their (clash-free) key picked once and saved, so they never move later
+        saved = self.cfg.setdefault("settings", {})
+        missing = [k for k in core.HOTKEY_NAMES if k not in saved]
+        if missing:
+            st0 = core.get_settings(self.cfg)
+            for k in missing:
+                saved[k] = st0[k]
+            try:
+                core.save_config(self.cfg)
+            except Exception:
+                core.note_error("saving the new hotkeys")
         self.mini: Optional[CompactBar] = None
         self._resized = False
         self._status = ("Idle", MUTED)
         self._tick_n = 0
+        self.restart = False
+        self.recorder = None
+        self._live_pick_cb = None
+        self._setup_macros()
         self._style()
         self._build()
         self.report_callback_exception = self._ui_error
@@ -1945,6 +2046,7 @@ class App(tk.Tk):
         if not (getattr(self.hotkeys, "thread_id", 0) or getattr(self.hotkeys, "listener", None)):
             self.write_log("Hotkeys unavailable on this computer.")
         self._update_hotkey_hint()
+        self.macros_changed()
         self._update_info = None
         if updater.is_packaged() and updater.UPDATE_REPO:
             threading.Thread(target=self._check_update, daemon=True).start()
@@ -1960,10 +2062,15 @@ class App(tk.Tk):
             pass
         st.configure("Dark.TCombobox", fieldbackground=PANEL_2, background=PANEL_2, foreground=TEXT,
                      arrowcolor=GOLD, bordercolor=BORDER, lightcolor=PANEL_2, darkcolor=PANEL_2)
-        st.map("Dark.TCombobox", fieldbackground=[("readonly", PANEL_2)], foreground=[("readonly", TEXT)])
+        st.map("Dark.TCombobox", fieldbackground=[("readonly", PANEL_2)], foreground=[("readonly", TEXT)],
+               selectbackground=[("readonly", PANEL_2)], selectforeground=[("readonly", TEXT)])
         self.option_add("*TCombobox*Listbox.background", PANEL_2)
         self.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.option_add("*TCombobox*Listbox.selectBackground", GOLD)
+        self.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
+        st.configure("Vertical.TScrollbar", troughcolor=PANEL, background=PANEL_2, bordercolor=BORDER,
+                     arrowcolor=GOLD, lightcolor=PANEL_2, darkcolor=PANEL_2, gripcount=0)
+        st.map("Vertical.TScrollbar", background=[("active", NORMAL_HOVER)])
 
     # -- layout -------------------------------------------------------------
     def _build(self):
@@ -1971,7 +2078,7 @@ class App(tk.Tk):
         head.pack(fill="x", padx=22, pady=(18, 6))
         tk.Label(head, text=core.APP, bg=BG, fg=GOLD, font=TITLE_FONT).pack(side="left")
         tk.Label(head, text=f"v{core.__version__}", bg=BG, fg=MUTED, font=SMALL).pack(side="left", padx=(10, 2), pady=(10, 0))
-        self.check_lbl = tk.Label(head, text="Check for updates", bg=BG, fg=GOLD, font=("Segoe UI", 9, "underline"),
+        self.check_lbl = tk.Label(head, text="Check for updates", bg=BG, fg=GOLD, font=(FONT_FAMILY, 9, "underline"),
                                   cursor="hand2")
         self.check_lbl.pack(side="left", padx=6, pady=(10, 0))
         self.check_lbl.bind("<Button-1>", lambda _: self._manual_check())
@@ -1980,11 +2087,10 @@ class App(tk.Tk):
         button(head, "▭  Compact", self.enter_compact, font=FONT, padx=10, pady=5).pack(side="right", padx=(0, 10))
         button(head, "Report a problem", self.report_problem, kind="ghost", font=SMALL, padx=8, pady=5).pack(
             side="right", padx=(0, 8))
-        button(head, "⚙  Settings", self.open_settings, font=FONT, padx=10, pady=5).pack(side="right", padx=(0, 8))
 
         # update banner (hidden until an update is found)
         self.banner = tk.Frame(self, bg=GOLD)
-        self.banner_lbl = tk.Label(self.banner, text="", bg=GOLD, fg="#1a140c", font=H_FONT)
+        self.banner_lbl = tk.Label(self.banner, text="", bg=GOLD, fg=ON_ACCENT, font=H_FONT)
         self.banner_lbl.pack(side="left", padx=14, pady=7)
         self.banner_btn = button(self.banner, "Update now", self._do_update, kind="normal", font=H_FONT, pady=4)
         self.banner_btn.pack(side="right", padx=10, pady=5)
@@ -1992,14 +2098,62 @@ class App(tk.Tk):
 
         # resize warning (hidden unless the window size changed since calibration)
         self.resize_banner = tk.Frame(self, bg=ORANGE)
-        self.resize_lbl = tk.Label(self.resize_banner, text="", bg=ORANGE, fg="#1a140c", font=FONT,
+        self.resize_lbl = tk.Label(self.resize_banner, text="", bg=ORANGE, fg=ON_ACCENT, font=FONT,
                                    justify="left", wraplength=640)
         self.resize_lbl.pack(side="left", padx=14, pady=7)
         button(self.resize_banner, "Recalibrate", self._recal_after_resize, font=H_FONT, pady=4).pack(
             side="right", padx=10, pady=5)
 
-        # setup guide (hidden once you're set up)
-        self.guide = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        # ---- body: sidebar + pages
+        self.foot = tk.Label(self, text="", bg=PANEL, fg=MUTED, font=(MONO, 9), anchor="w", padx=14, pady=4)
+        self.foot.pack(side="bottom", fill="x")
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True)
+        self.side = tk.Frame(body, bg=PANEL, width=170, highlightthickness=1, highlightbackground=BORDER)
+        self.side.pack(side="left", fill="y")
+        self.side.pack_propagate(False)
+        content = tk.Frame(body, bg=BG)
+        content.pack(side="left", fill="both", expand=True)
+        self.content = content
+
+        # profile + program window (shared by every page: macros use the window too)
+        topbar = tk.Frame(content, bg=BG)
+        topbar.pack(fill="x", padx=18, pady=(10, 0))
+        pbox = tk.Frame(topbar, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        pbox.pack(fill="x")
+        tk.Label(pbox, text="Profile", bg=PANEL, fg=GOLD, font=H_FONT).pack(side="left", padx=(14, 8), pady=7)
+        self.prof_var = tk.StringVar()
+        self.prof_combo = ttk.Combobox(pbox, textvariable=self.prof_var, width=24, state="readonly",
+                                       style="Dark.TCombobox", font=FONT)
+        self.prof_combo.pack(side="left", pady=7)
+        self.prof_combo.bind("<<ComboboxSelected>>", lambda _: self._choose_profile())
+        self.prof_menu_btn = button(pbox, "⋯", self._profile_menu, font=H_FONT, padx=10, pady=2)
+        self.prof_menu_btn.pack(side="left", padx=6)
+        self.prof_status = tk.Label(pbox, text="", bg=PANEL, fg=MUTED, font=SMALL)
+        tk.Label(pbox, text="Program window", bg=PANEL, fg=GOLD, font=H_FONT).pack(side="left", padx=(16, 8))
+        self.win_var = tk.StringVar(value=self.cfg.get("window_title", ""))
+        self.win_combo = ttk.Combobox(pbox, textvariable=self.win_var, width=30, style="Dark.TCombobox", font=FONT)
+        self.win_combo.pack(side="left", pady=7)
+        self.win_combo.bind("<<ComboboxSelected>>", lambda _: self._save_window())
+        self.win_combo.bind("<FocusOut>", lambda _: self._save_window())
+        self.win_combo.bind("<Return>", lambda _: self._save_window())
+        button(pbox, "⟳", self._refresh_windows, font=H_FONT, padx=10, pady=2).pack(side="left", padx=6)
+        self.win_status = tk.Label(pbox, text="", bg=PANEL, fg=MUTED, font=SMALL, justify="left", anchor="w")
+        self.win_status.pack(side="left", padx=8, fill="x", expand=True)
+        self.win_status.bind("<Configure>", lambda e: self.win_status.config(wraplength=max(80, e.width - 4)))
+        self._fill_profiles()
+        self._open_pids = None              # profiles whose window was open at the last look
+        self._refresh_windows()
+
+        self.pages: Dict[str, tk.Frame] = {}
+        for name in ("flasks", "macros", "watches", "activity", "settings"):
+            self.pages[name] = tk.Frame(content, bg=BG)
+
+        # ---- Flasks page
+        fp = self.pages["flasks"]
+        self.flask_top = tk.Frame(fp, bg=BG)
+        self.flask_top.pack(fill="x")
+        self.guide = tk.Frame(fp, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         steps_row = tk.Frame(self.guide, bg=PANEL)
         steps_row.pack(fill="x", padx=12, pady=(10, 4))
         self.guide_steps = []
@@ -2011,68 +2165,20 @@ class App(tk.Tk):
             self.guide_steps.append(lbl)
         self.guide_hint = tk.Label(self.guide, text="", bg=PANEL, fg=TEXT, font=FONT, anchor="w", justify="left")
         self.guide_hint.pack(fill="x", padx=16, pady=(0, 10))
-        self.guide.pack(fill="x", padx=22, pady=(6, 0))
-
-        # profile picker: one complete setup per game window / character
-        pbox = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        pbox.pack(fill="x", padx=22, pady=(8, 0))
-        tk.Label(pbox, text="Profile", bg=PANEL, fg=GOLD, font=H_FONT).pack(side="left", padx=(14, 10), pady=8)
-        self.prof_var = tk.StringVar()
-        self.prof_combo = ttk.Combobox(pbox, textvariable=self.prof_var, width=34, state="readonly",
-                                       style="Dark.TCombobox", font=FONT)
-        self.prof_combo.pack(side="left", pady=8)
-        self.prof_combo.bind("<<ComboboxSelected>>", lambda _: self._choose_profile())
-        self.prof_menu_btn = button(pbox, "⋯", self._profile_menu, font=H_FONT, padx=10, pady=3)
-        self.prof_menu_btn.pack(side="left", padx=6)
-        self.prof_status = tk.Label(pbox, text="", bg=PANEL, fg=MUTED, font=FONT)
-        self.prof_status.pack(side="left", padx=8)
-        self._fill_profiles()
-        self._open_pids = None              # profiles whose window was open at the last look
-
-        # window picker
-        wbox = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        wbox.pack(fill="x", padx=22, pady=8)
-        tk.Label(wbox, text="Program window", bg=PANEL, fg=GOLD, font=H_FONT).pack(side="left", padx=(14, 10), pady=10)
-        self.win_var = tk.StringVar(value=self.cfg.get("window_title", ""))
-        self.win_combo = ttk.Combobox(wbox, textvariable=self.win_var, width=46, style="Dark.TCombobox", font=FONT)
-        self.win_combo.pack(side="left", pady=10)
-        self.win_combo.bind("<<ComboboxSelected>>", lambda _: self._save_window())
-        self.win_combo.bind("<FocusOut>", lambda _: self._save_window())
-        self.win_combo.bind("<Return>", lambda _: self._save_window())
-        button(wbox, "⟳", self._refresh_windows, font=H_FONT, padx=10, pady=3).pack(side="left", padx=6)
-        self.win_status = tk.Label(wbox, text="", bg=PANEL, fg=MUTED, font=FONT)
-        self.win_status.pack(side="left", padx=8)
-        self._refresh_windows()
-
-        # flask cards
-        self.cards_frame = tk.Frame(self, bg=BG)
-        self.cards_frame.pack(padx=22, pady=8)
+        self.guide.pack(fill="x", padx=18, pady=(8, 0))
+        self.cards_frame = tk.Frame(fp, bg=BG)
+        self.cards_frame.pack(padx=18, pady=8)
         self.cards: Dict[int, FlaskCard] = {}
         self._build_cards()
-
-        # triggers
-        tf = tk.Frame(self, bg=BG)
-        tf.pack(fill="x", padx=22, pady=(4, 0))
-        th = tk.Frame(tf, bg=BG)
-        th.pack(fill="x")
-        tk.Label(th, text="Triggers", bg=BG, fg=GOLD, font=H_FONT).pack(side="left")
-        tk.Label(th, text="press a key when a colour disappears", bg=BG, fg=MUTED, font=SMALL).pack(side="left", padx=8)
-        button(th, "+  Add trigger", self.add_trigger, font=SMALL, pady=3).pack(side="right")
-        self.trig_frame = tk.Frame(tf, bg=BG)
-        self.trig_frame.pack(fill="x", pady=(4, 0))
-        self.trig_rows: Dict[int, TriggerRow] = {}
-        self._rebuild_triggers()
-
-        # controls
-        ctl = tk.Frame(self, bg=BG)
-        ctl.pack(fill="x", padx=22, pady=10)
+        ctl = tk.Frame(fp, bg=BG)
+        ctl.pack(fill="x", padx=18, pady=10)
         self.cal_btn = button(ctl, "Calibrate all flasks", lambda: self.calibrate([1, 2, 3, 4, 5]))
         self.cal_btn.pack(side="left")
         self.test_btn = button(ctl, "Test mode", self.toggle_test)
         self.test_btn.pack(side="left", padx=10)
         self.town_btn = button(ctl, "Town mode: off", self._toggle_town, kind="ghost")
         self.pause_btn = button(ctl, "Pause", self._toggle_pause, kind="ghost")
-        self.run_btn = button(ctl, "▶  Start", self.toggle_run, kind="go", font=("Segoe UI Semibold", 13),
+        self.run_btn = button(ctl, "▶  Start", self.toggle_run, kind="go", font=(FONT_BOLD, 13),
                               padx=26, pady=9)
         self.run_btn.pack(side="right")
         self.pause_btn.pack(side="right", padx=8)
@@ -2080,20 +2186,59 @@ class App(tk.Tk):
         tk.Checkbutton(ctl, text="Auto town mode", variable=self.auto_town_var, command=self._set_auto_town,
                        bg=BG, fg=MUTED, selectcolor=PANEL_2, activebackground=BG, activeforeground=TEXT,
                        font=SMALL, highlightthickness=0).pack(side="right", padx=(8, 0))
-        self.hk_hint = tk.Label(self, text="", bg=BG, fg=MUTED, font=SMALL, anchor="e")
-        self.hk_hint.pack(fill="x", padx=24, pady=(0, 2), after=ctl)
+        self.hk_hint = tk.Label(fp, text="", bg=BG, fg=MUTED, font=SMALL, anchor="e", justify="right")
+        self.hk_hint.pack(fill="x", padx=20, pady=(0, 2))
+        self.hk_hint.bind("<Configure>", lambda e: self.hk_hint.config(wraplength=max(200, e.width - 10)))
 
-        # log
-        logf = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        logf.pack(fill="both", expand=True, padx=22, pady=(4, 18))
+        # ---- Watches page (the triggers: a colour area -> press a key; also usable as macro checks)
+        wp = self.pages["watches"]
+        th = tk.Frame(wp, bg=BG)
+        th.pack(fill="x", padx=18, pady=(12, 0))
+        tk.Label(th, text="Watches", bg=BG, fg=GOLD, font=H_FONT).pack(side="left")
+        tk.Label(th, text="colour areas that press a key when the colour drops - macros can use them as checks too",
+                 bg=BG, fg=MUTED, font=SMALL).pack(side="left", padx=8)
+        button(th, "+  Add watch", self.add_trigger, font=SMALL, pady=3).pack(side="right")
+        self.trig_frame = tk.Frame(wp, bg=BG)
+        self.trig_frame.pack(fill="x", padx=18, pady=(6, 0))
+        self.trig_rows: Dict[int, TriggerRow] = {}
+        self._rebuild_triggers()
+        tk.Label(wp, text="Watches run while flask automation is running (Start / F7), or in Test mode.",
+                 bg=BG, fg=MUTED, font=SMALL).pack(anchor="w", padx=20, pady=8)
+
+        # ---- Activity page
+        logf = tk.Frame(self.pages["activity"], bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        logf.pack(fill="both", expand=True, padx=18, pady=12)
         tk.Label(logf, text="Activity", bg=PANEL, fg=GOLD, font=H_FONT).pack(anchor="w", padx=12, pady=(8, 0))
-        self.log = tk.Text(logf, bg=PANEL, fg=TEXT, font=("Consolas", 9), relief="flat", height=8,
+        self.log = tk.Text(logf, bg=PANEL, fg=TEXT, font=(MONO, 9), relief="flat", height=8,
                            highlightthickness=0, borderwidth=0,
                            padx=10, pady=6, state="disabled", wrap="none")
         self.log.pack(fill="both", expand=True, padx=2, pady=(0, 6))
         self.log.tag_config("town", foreground=ORANGE)
         self.log.tag_config("press", foreground=GREEN)
         self.log.tag_config("err", foreground=RED)
+        self.log.tag_config("macro", foreground=STEP_START)
+
+        # ---- Macros + Settings pages
+        import macro_ui
+        self.macros_page = macro_ui.MacrosPage(self.pages["macros"], self)
+        self.macros_page.pack(fill="both", expand=True)
+        self.settings_page = macro_ui.SettingsPage(self.pages["settings"], self)
+        self.settings_page.pack(fill="both", expand=True, padx=18, pady=12)
+
+        # ---- sidebar
+        self.side_items: Dict[str, tk.Label] = {}
+        tk.Frame(self.side, bg=PANEL, height=8).pack()
+        for name, icon, label in (("flasks", "⚗", "Flasks"), ("macros", "☰", "Macros"), ("watches", "◉", "Watches"),
+                                  ("activity", "≋", "Activity"), ("settings", "⚙", "Settings")):
+            it = tk.Label(self.side, text=f"  {icon}   {label}", bg=PANEL, fg=MUTED, font=H_FONT, anchor="w",
+                          padx=10, pady=9, cursor="hand2")
+            it.pack(fill="x", padx=6, pady=1)
+            it.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
+            self.side_items[name] = it
+        self.macro_state = tk.Label(self.side, text="", bg=PANEL, fg=MUTED, font=SMALL, justify="left",
+                                    anchor="w", wraplength=150)
+        self.macro_state.pack(side="bottom", fill="x", padx=12, pady=10)
+        self.show_page(core.get_settings(self.cfg).get("last_page", "flasks"))
         self._update_buttons()
         self.write_log(f"{core.APP} ready. Calibrate your flasks, check them in Test mode, then press Start.")
         note = self.cfg.pop("migration_note", None)
@@ -2104,10 +2249,191 @@ class App(tk.Tk):
                                                          + note + "\n\nSwitch with the Profile list at the top."))
         self.write_log(f"Profile: “{core.profile_name(self.cfg)}”.")
 
+    # -- macros ----------------------------------------------------------------
+    def _setup_macros(self) -> None:
+        import macros as mc
+        st = core.get_settings(self.cfg)
+        out = None
+        if sys.platform == "win32":
+            try:
+                out = mc.WinOutput(st.get("key_method", "scancode") if st.get("key_method") != "typed" else "scancode")
+            except Exception:
+                core.note_error("macro output")
+        self.macro_out = out or mc.Output()
+        self.macro_screen = mc.Screen(self._locator())
+        self.macro_mgr = mc.MacroManager(self.macro_out, self.macro_screen, self.cfg,
+                                         log=lambda m: self.log_q.put(m))
+        self.macro_mgr.on_change = lambda: self.log_q.put("__MACROS__")
+        self.macro_mgr.step_listener = self._macro_step
+        self.macro_router = mc.HotkeyRouter(self.macro_mgr, log=lambda m: self.log_q.put(m))
+
+    def _macro_step(self, run, step) -> None:
+        page = getattr(self, "macros_page", None)
+        if page is not None:
+            page.running_step[run.macro["id"]] = step.get("id")
+
+    def macros_changed(self) -> None:
+        """Macros / their hotkeys / the profile's window changed: tell the engine and the hotkeys."""
+        st = core.get_settings(self.cfg)
+        self.macro_screen.locator = self._locator()
+        self.macro_mgr.set_cfg(self.cfg)
+        on = bool(st.get("macros_on", True))
+        self.macro_mgr.enabled = on
+        try:
+            self.macro_router.update(self.cfg.get("macros", []) if on else [])
+        except Exception:
+            core.note_error("macro hotkeys")
+        n = sum(1 for m in self.cfg.get("macros", []) if m.get("enabled", True))
+        if hasattr(self, "macro_state"):
+            self.macro_state.config(text=(f"Macros ON · {n} active" if on else "Macros OFF") +
+                                    f"\n{core.hotkey_label(st.get('hotkey_panic', ''))} stops all",
+                                    fg=STEP_START if on else MUTED)
+
+    def hotkey_clash(self, combo: str, mid=None) -> str:
+        combo = core.normalize_hotkey(combo)
+        st = core.get_settings(self.cfg)
+        for k, name in core.HOTKEY_NAMES.items():
+            if st.get(k) == combo:
+                return f"the “{name}” hotkey"
+        import macros as mc
+        for m in self.cfg.get("macros", []):
+            if m["id"] != mid and mc.start_key(m) == combo:
+                return f"the macro “{m['name']}”"
+        # keys this app presses itself: as a blocked macro key Windows would swallow those presses
+        for slot, k in st["keys"].items():
+            if k and core.normalize_hotkey(k) == combo:
+                return f"flask {slot} (it's the key the app presses for that flask)"
+        for t in self.cfg.get("triggers", []):
+            if t.get("key") and core.normalize_hotkey(str(t["key"])) == combo:
+                return f"the watch “{t.get('name', '')}” (it presses that key)"
+        return ""
+
+    def toggle_recording(self) -> None:
+        import macros as mc
+        st = core.get_settings(self.cfg)
+        if self.recorder is not None and self.recorder.active:
+            events = self.recorder.stop()
+            was_hidden = getattr(self, "_rec_hidden", False)
+            self._rec_hidden = False
+            if was_hidden:
+                self.deiconify()
+            self.update_idletasks()
+            if not was_hidden:
+                # clicks / scrolls on this app's own window (e.g. ■ Stop recording) aren't part of the macro
+                x0, y0 = self.winfo_rootx(), self.winfo_rooty()
+                x1, y1 = x0 + self.winfo_width(), y0 + self.winfo_height()
+                events = [e for e in events if not (e[0] in ("btn", "wheel") and x0 <= e[3] < x1 and y0 <= e[4] < y1)]
+            origin = self.macro_screen.window_origin() if self.cfg.get("window_title") else None
+            events = mc.strip_stop_combo(events, st.get("hotkey_record", ""))
+            steps = mc.events_to_steps(events, origin=origin, keys=st["record_keys"], clicks=st["record_clicks"],
+                                       scroll=st["record_scroll"], moves=st["record_moves"])
+            self.recorder = None
+            if not steps:
+                self.write_log("Recording stopped - nothing was recorded.")
+                return
+            m = self.macros_page.new_macro(steps, name=time.strftime("Recording %H:%M"))
+            self.show_page("macros")
+            self.macros_page.select(m["id"])
+            self.write_log(f"Recorded {len(steps)} steps into “{m['name']}”. Give it a hotkey and edit any step.")
+            self.deiconify()
+            self.lift()
+            return
+        if sys.platform != "win32":
+            self.write_log("Recording needs Windows.")
+            return
+        self.recorder = mc.Recorder(self.macro_router)
+        if not self.recorder.start(moves=bool(st["record_moves"])):
+            self.recorder = None
+            self.write_log("Couldn't start recording (the input hook didn't start).")
+            return
+        self.write_log(f"● RECORDING - do it in your program, then press {core.hotkey_label(st['hotkey_record'])} "
+                       "(or ■ Stop recording) to finish.")
+        self.macros_page.live_update()
+        # get out of the way and put the game in front, so the click to focus it isn't recorded
+        loc = self._locator()
+        if self.cfg.get("window_title") and loc.win and loc.find():
+            self._rec_hidden = True
+            self.iconify()
+            loc.bring_to_front()
+
+    def arm_live_pick(self, callback) -> None:
+        self._live_pick_cb = callback
+
+    def _do_live_pick(self) -> None:
+        cb = self._live_pick_cb
+        if cb is None:
+            self.write_log("Colour pick key: open a colour check (Macros → a step → Live pick) first.")
+            return
+        self._live_pick_cb = None
+        x, y = self.macro_screen.cursor()
+        img = self.macro_screen.grab(x, y, 1, 1)
+        if img is None:
+            self.write_log("Couldn't read the colour under the mouse.")
+            return
+        cb(x, y, [int(v) for v in img[0, 0]])
+
+    def _capture_for_macro(self, coords: str = "window") -> Optional[np.ndarray]:
+        """A picture to pick from: the game window (window coordinates) or the whole screen."""
+        loc = self._locator()
+        try:
+            if coords != "screen" and self.cfg.get("window_title") and loc.win:
+                loc.bring_to_front()
+                time.sleep(0.5)
+                img, _o = core.ScreenGrabber().grab_window_or_screen(loc)
+                return img
+            time.sleep(0.4)
+            g = core.ScreenGrabber()
+            if sys.platform == "win32":
+                import ctypes
+                u = ctypes.windll.user32
+                vx, vy, vw, vh = u.GetSystemMetrics(76), u.GetSystemMetrics(77), u.GetSystemMetrics(78), u.GetSystemMetrics(79)
+                if vx or vy:
+                    self.write_log("Note: with monitors left of / above the main one, 'whole screen' positions start "
+                                   "at the main monitor.")
+                return g.grab(0, 0, vw, vh)
+            img, _o = g.grab_window_or_screen(core.WindowLocator(""))
+            return img
+        except SystemExit as e:
+            messagebox.showerror(core.APP, str(e.code))
+            return None
+        except Exception as e:
+            messagebox.showerror(core.APP, f"Couldn't take the picture: {e}")
+            return None
+        finally:
+            self.deiconify()
+
+    def restart_ui(self) -> None:
+        """Redraw the whole window (after a theme change)."""
+        if self.engine.mode != "idle":
+            messagebox.showinfo(core.APP, "Stop flask automation first, then change the theme.")
+            return
+        self.restart = True
+        self._close()
+
     # -- helpers -----------------------------------------------------------
+    def show_page(self, name: str) -> None:
+        if name not in self.pages:
+            name = "flasks"
+        if getattr(self, "macros_page", None) is not None:
+            self.macros_page.end_key_capture()             # never leave hotkeys paused behind
+        for n, f in self.pages.items():
+            if n != name:
+                f.pack_forget()
+        self.pages[name].pack(fill="both", expand=True)
+        for n, it in self.side_items.items():
+            on = n == name
+            it.config(bg=PANEL_2 if on else PANEL, fg=GOLD if on else MUTED)
+        self.page = name
+        st = self.cfg.setdefault("settings", {})
+        if st.get("last_page") != name:
+            st["last_page"] = name
+            core.save_config(self.cfg)
+
     def write_log(self, msg: str) -> None:
         tag = "town" if "TOWN" in msg else "press" if "pressed" in msg else \
-            "err" if ("error" in msg.lower() or "isn't focused" in msg) else None
+            "err" if ("error" in msg.lower() or "isn't focused" in msg) else \
+            "macro" if msg[:1] in "▶■●" else None
+        self.foot.config(text=time.strftime("%H:%M:%S  ") + msg.splitlines()[0][:160] if msg else "")
         self.log.config(state="normal")
         self.log.insert("end", time.strftime("%H:%M:%S  ") + msg + "\n", tag)
         lines = int(self.log.index("end-1c").split(".")[0])
@@ -2126,6 +2452,12 @@ class App(tk.Tk):
 
     def _load_profile_ui(self, why: str = ""):
         """Show the active profile everywhere (after switching / adding / deleting)."""
+        self.macro_mgr.stop_all("profile changed")
+        self.macros_changed()
+        if hasattr(self, "macros_page"):
+            self.macros_page.sel_id = None
+            self.macros_page.refresh_list()
+            self.macros_page.show_editor()
         self.win_var.set(self.cfg.get("window_title", ""))
         self._fill_profiles()
         self._build_cards()
@@ -2166,8 +2498,7 @@ class App(tk.Tk):
         m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
 
     def _ask_name(self, title: str, initial: str = "") -> Optional[str]:
-        from tkinter import simpledialog
-        name = simpledialog.askstring(core.APP, title, initialvalue=initial, parent=self)
+        name = ask_text(self, title, initial)
         if name is None or not name.strip():
             return None
         if any(p["name"].lower() == name.strip().lower() for p in self.cfg["profiles"]):
@@ -2232,6 +2563,7 @@ class App(tk.Tk):
             core.save_config(self.cfg)
             self.write_log(f"Program window set to “{title}”." if title else "Program window cleared.")
             self._fill_profiles()
+            self.macros_changed()
         self._update_window_status()
         self._update_buttons()
 
@@ -2272,7 +2604,7 @@ class App(tk.Tk):
 
     def _set_status(self, text: str, colour: str):
         flashing = self.status.cget("bg") != PANEL_2
-        self.status.config(text=f"●  {text}", fg="#1a140c" if flashing else colour)
+        self.status.config(text=f"●  {text}", fg=ON_ACCENT if flashing else colour)
         self._status = (text, colour)
 
     def can_start(self) -> bool:
@@ -2288,7 +2620,7 @@ class App(tk.Tk):
             if done[i] and i < 3:
                 lbl.config(bg=PANEL, fg=GREEN, text="✓  " + lbl.cget("text")[3:])
             elif i == current:
-                lbl.config(bg=GOLD, fg="#1a140c", text=f"{i + 1}  " + lbl.cget("text")[3:])
+                lbl.config(bg=GOLD, fg=ON_ACCENT, text=f"{i + 1}  " + lbl.cget("text")[3:])
             else:
                 lbl.config(bg=PANEL, fg=MUTED, text=f"{i + 1}  " + lbl.cget("text")[3:])
         hints = [
@@ -2307,7 +2639,7 @@ class App(tk.Tk):
         if all(done[:3]) and self.guide.winfo_ismapped():
             self.guide.pack_forget()
         elif not all(done[:3]) and not self.guide.winfo_ismapped():
-            self.guide.pack(fill="x", padx=22, pady=(6, 0), after=self._head)
+            self.guide.pack(fill="x", padx=18, pady=(8, 0), after=self.flask_top)
 
     # -- resize warning -------------------------------------------------------
     def _check_resize(self):
@@ -2356,7 +2688,7 @@ class App(tk.Tk):
         def flash(n):
             lit = n % 2 == 0 and n > 0
             self.status.config(bg=colour if lit else PANEL_2,
-                               fg="#1a140c" if lit else self._status[1])
+                               fg=ON_ACCENT if lit else self._status[1])
             if n > 0:
                 self.after(250, flash, n - 1)
         flash(7)
@@ -2364,15 +2696,44 @@ class App(tk.Tk):
             self.mini.flash(colour)
 
     # -- settings / compact ----------------------------------------------------
+    def reload_cfg(self) -> None:
+        """Read the config again from disk. The Macros page edits lists inside self.cfg, so it's
+        redrawn from the new dict (otherwise later edits would go into the old, unsaved one)."""
+        self.cfg = core.load_config()
+        page = getattr(self, "macros_page", None)
+        if page is not None:
+            keep = page.sel_id
+            page.sel_step = None
+            page.sel_id = keep if any(m["id"] == keep for m in self.cfg.get("macros", [])) else None
+            page.refresh_list()
+            page.show_editor()
+        if hasattr(self, "macro_mgr"):
+            self.macro_mgr.set_cfg(self.cfg)
+
+    def pause_hotkeys(self, on: bool) -> None:
+        """While a key is being typed in (hotkey dialogs): no hotkey or macro fires."""
+        if self.hotkeys is not None:
+            self.hotkeys.paused = on
+        if getattr(self, "macro_router", None) is not None:
+            self.macro_router.paused = on
+
     def open_settings(self):
-        self.hotkeys.paused = True
+        self.pause_hotkeys(True)
         dlg = SettingsDialog(self, self.cfg, running=self.engine.mode != "idle")
-        self.wait_window(dlg)
-        self.hotkeys.paused = False
+        try:
+            self.wait_window(dlg)
+        finally:
+            self.pause_hotkeys(False)
         if dlg.saved:
-            self.cfg = core.load_config()
+            self.reload_cfg()
             self.hotkeys.update(core.get_settings(self.cfg))
             self._update_hotkey_hint()
+            self.macros_changed()
+            import macro_ui
+            for w in self.pages["settings"].winfo_children():
+                w.destroy()
+            self.settings_page = macro_ui.SettingsPage(self.pages["settings"], self)
+            self.settings_page.pack(fill="both", expand=True, padx=18, pady=12)
             st = core.get_settings(self.cfg)
             self.auto_town_var.set(bool(st.get("auto_town", True)))
             if self.engine.controller is not None:
@@ -2456,7 +2817,7 @@ class App(tk.Tk):
                 if card.kind == "off":
                     card.set_state("NOT USED", GREY, "ignored", None)
                 elif rd.active:
-                    card.set_state("RUNNING", "#3d7fc9", f"strip {rd.remaining:.0%} left", True)
+                    card.set_state("RUNNING", INFO, f"strip {rd.remaining:.0%} left", True)
                 else:
                     card.set_state("READY", GREEN, "strip finished", False)
                 continue
@@ -2539,7 +2900,7 @@ class App(tk.Tk):
         loc = self._locator()
         size = (img.shape[1], img.shape[0]) if (self.cfg.get("window_title") and loc.win) else None
         core.calibrate_from_image(img, self.cfg, boxes, bars, points, liquid_settings=liq, window_size=size)
-        self.cfg = core.load_config()
+        self.reload_cfg()
         self.refresh_cards_idle()
         self._update_buttons()
         self.write_log(f"Calibrated {which}.")
@@ -2911,10 +3272,17 @@ class App(tk.Tk):
             self._toggle_pause()
         elif name == "hotkey_town" and self.engine.mode == "run":
             self._toggle_town()
+        elif name == "hotkey_panic":
+            self.macro_mgr.stop_all()
+        elif name == "hotkey_record":
+            self.toggle_recording()
+        elif name == "hotkey_pick":
+            self._do_live_pick()
 
     def _update_hotkey_hint(self):
         st = core.get_settings(self.cfg)
-        parts = [f"{core.hotkey_label(st[k])} {label.lower()}" for k, label in core.HOTKEY_NAMES.items() if st[k]]
+        flask_keys = ("hotkey_toggle", "hotkey_pause", "hotkey_town")   # macro keys show on Macros / Settings
+        parts = [f"{core.hotkey_label(st[k])} {core.HOTKEY_NAMES[k].lower()}" for k in flask_keys if st[k]]
         self.hk_hint.config(text="   ·   ".join(parts) if parts else "No hotkeys set")
 
     def _toggle_pause(self):
@@ -2940,6 +3308,26 @@ class App(tk.Tk):
 
     # -- periodic UI update --------------------------------------------------
     def _tick(self):
+        """Runs 4x a second. Whatever goes wrong inside, it always comes back (hotkeys, log, pages)."""
+        try:
+            self._tick_body()
+        except Exception as e:
+            core.note_error("tick")
+            key = f"{e.__class__.__name__}: {e}"
+            if key != getattr(self, "_tick_err", None):
+                self._tick_err = key
+                try:
+                    self.write_log(f"Something went wrong ({key}) - saved for Report a problem.")
+                except Exception:
+                    pass
+        finally:
+            try:
+                if self.winfo_exists():
+                    self.after(250, self._tick)
+            except tk.TclError:                       # the window was closed (e.g. updating)
+                pass
+
+    def _tick_body(self):
         if self.engine.mode == "idle" and time.time() - getattr(self, "_last_pic", 0) > 1.5 and self._window_visible():
             self._last_pic = time.time()
             try:
@@ -2956,6 +3344,9 @@ class App(tk.Tk):
             msg = self.log_q.get_nowait()
             if msg == "__STOP__":
                 self.toggle_run()
+            elif msg == "__MACROS__":
+                if hasattr(self, "macros_page"):
+                    self.macros_page.live_update()
             elif msg == "__UPDATE__":
                 self.check_lbl.config(text="Check for updates")
                 self._show_banner()
@@ -2997,7 +3388,7 @@ class App(tk.Tk):
             self._set_status("Idle", MUTED)
             self.town_btn.pack_forget()
         elif mode == "test":
-            self._set_status("Test mode · nothing is pressed", "#7fb4e6")
+            self._set_status("Test mode · nothing is pressed", BLUE)
             if self._window_visible():
                 self._show_live()
             if not self.cfg.get("tested") and self.engine.latest:
@@ -3006,7 +3397,7 @@ class App(tk.Tk):
         else:
             c = self.engine.controller
             if c and c.program_paused:
-                self._set_status("Program paused · waiting", "#7fb4e6")
+                self._set_status("Program paused · waiting", BLUE)
             elif c and c.town_mode:
                 self._set_status("Town mode (on by you) · not pressing" if c.town_manual
                                  else "Town mode · not pressing", ORANGE)
@@ -3043,7 +3434,6 @@ class App(tk.Tk):
                      "Program paused · waiting": "Paused (program)",
                      "Window resized · not pressing": "Resized!"}.get(self._status[0], self._status[0])
             self.mini.update_view(r if mode != "idle" else None, short, self._status[1], mode)
-        self.after(250, self._tick)
 
     def _window_visible(self) -> bool:
         """The flask and trigger previews are only redrawn while you can see this window
@@ -3125,6 +3515,14 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _close(self):
+        try:
+            if self.recorder is not None and self.recorder.active:
+                self.recorder.stop()
+            self.macro_mgr.stop_all("closing")
+            self._last_geo = self.geometry()
+            self.macro_router.stop()
+        except Exception:
+            pass
         self.hotkeys.stop()
         self.engine.stop()
         if self.mini is not None:
@@ -3200,13 +3598,24 @@ def launch():
             updated = updater.on_startup(core.DATA_DIR, core.__version__)
         except Exception:
             updated = None
-    app = App(updated)
-    _set_icon(app)
-    app.update_idletasks()
-    w = min(app.winfo_reqwidth(), app.winfo_screenwidth() - 40)
-    h = min(app.winfo_reqheight(), app.winfo_screenheight() - 80)
-    app.geometry(f"{w}x{h}+{max(0, (app.winfo_screenwidth() - w) // 2)}+{max(0, (app.winfo_screenheight() - h) // 3)}")
-    app.mainloop()
+    geo = None
+    while True:
+        apply_theme(core.get_settings(core.load_config()).get("theme", themes.DEFAULT))
+        app = App(updated)
+        updated = None
+        _set_icon(app)
+        app.update_idletasks()
+        if geo:
+            app.geometry(geo)
+        else:
+            w = min(max(app.winfo_reqwidth(), 1180), app.winfo_screenwidth() - 40)
+            h = min(max(app.winfo_reqheight(), 760), app.winfo_screenheight() - 80)
+            app.geometry(f"{w}x{h}+{max(0, (app.winfo_screenwidth() - w) // 2)}+"
+                         f"{max(0, (app.winfo_screenheight() - h) // 3)}")
+        app.mainloop()
+        if not getattr(app, "restart", False):
+            break
+        geo = getattr(app, "_last_geo", None)
 
 
 if __name__ == "__main__":

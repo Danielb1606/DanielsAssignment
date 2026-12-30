@@ -1,7 +1,7 @@
 """Self-update from GitHub Releases.
 
 How an update works (Windows, packaged .exe):
-  1. Download the new DanielsAssignment.exe next to the running one (.new.exe)
+  1. Download the new DanielsMacroRecorder.exe next to the running one (.new.exe)
      and check its size.
   2. Rename the running exe to .old.exe (Windows allows renaming a running
      program, just not overwriting it), then move .new.exe into its place.
@@ -21,13 +21,15 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
 # owner/repo on GitHub. Empty = updates switched off.
-UPDATE_REPO = "Danielb1606/DanielsAssignment"
-ASSET_NAME = "DanielsAssignment.exe"
+UPDATE_REPO = "Danielb1606/DanielsMacroRecorder"   # renamed from DanielsAssignment (GitHub redirects the old name)
+OLD_REPOS = ["Danielb1606/DanielsAssignment"]       # tried if the new name isn't there (rename not done yet)
+ASSET_NAME = "DanielsMacroRecorder.exe"
 TIMEOUT = 10
 START_TIMEOUT = 45          # seconds the new version has to report it started
 MARKER = "update_pending.json"
@@ -49,11 +51,20 @@ def check(current_version: str) -> Optional[dict]:
     """Return {'version', 'url', 'size', 'notes'} if a newer release exists, else None."""
     if not UPDATE_REPO:
         return None
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "DanielsAssignment"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        data = json.load(r)
+    data = None
+    for repo in [UPDATE_REPO, *OLD_REPOS]:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/releases/latest",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "DanielsMacroRecorder"})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                data = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code != 404 or repo == OLD_REPOS[-1]:
+                raise
+    if data is None:
+        return None
     latest = data.get("tag_name", "")
     if _ver(latest) <= _ver(current_version):
         return None
@@ -81,7 +92,7 @@ def _launch(exe: Path) -> subprocess.Popen:
 
 
 def download(info: dict, dest: Path, progress: Callable[[float], None] = lambda f: None) -> None:
-    req = urllib.request.Request(info["url"], headers={"User-Agent": "DanielsAssignment"})
+    req = urllib.request.Request(info["url"], headers={"User-Agent": "DanielsMacroRecorder"})
     with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or info.get("size") or 0)
         done = 0
