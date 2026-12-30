@@ -853,3 +853,52 @@ uc = da.FlaskController(tu.read, tu.press, clock=tu.now, sleep=tu.sleep, rng=ran
 uc.run(3)
 assert not any("belt" in m for m in ulog) and "belt" not in uc.hold_reason, ulog
 print("'Not used' flask doesn't count for 'belt not seen' - ok")
+
+# ---- timer strip only: strip read alone; colour link presses only once the strip has finished ----
+sm2 = da.StripModel((50, 200, 220))
+strip = np.zeros((6, 100, 3), np.uint8); strip[:, :80] = (50, 200, 220)
+r1 = sm2.read(strip, None); assert r1.active and r1.strip_only and round(r1.remaining, 2) == 1.0
+strip2 = np.zeros((6, 100, 3), np.uint8); strip2[:, :20] = (50, 200, 220)
+assert round(sm2.read(strip2, None).remaining, 2) == 0.25
+assert not sm2.read(np.zeros((6, 100, 3), np.uint8), None).active
+
+class StripSim(GlobeSim):
+    """flask 3 is strip-only; pressing it starts a 3 s effect (strip shrinks); globe always low."""
+    def __init__(s):
+        super().__init__(); s.started = None
+    def press(s, slot):
+        super().press(slot)
+        if slot == 3:
+            s.started = s.t
+        return True
+    def read(s):
+        out = {k: da.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False) for k in range(1, 6)}
+        left = 0.0 if s.started is None else max(0.0, 1 - (s.t - s.started - 0.3) / 3.0)
+        on = s.started is not None and s.t - s.started > 0.3 and left > 0
+        out[3] = da.SlotReading(False, False, on, 0.0, 0.0, None, 1.0, left if on else 0.0, match=0.0, strip_only=True)
+        out[3].globe = 10.0
+        return out
+da.STRIP_WAIT = 1.5                    # (an earlier test changes it)
+cfg_s = da.default_config(); s3 = da.slot_cfg(cfg_s, 3)
+s3.update(kind="life", strip_only=True, bar_box=[0, 0, 100, 6],
+          globe={"box": [0, 0, 5, 5], "below": 50, "again_ms": 200}, refresh_below=2)
+ss = StripSim()
+sc_ = da.FlaskController(ss.read, ss.press, clock=ss.now, sleep=ss.sleep, rng=random.Random(4), log=lambda m: None,
+                         **da.controller_options(cfg_s))
+sc_.run(11)
+p3 = [t for t, k in ss.presses if k == 3]
+gaps = [b - a for a, b in zip(p3, p3[1:])]
+assert len(p3) >= 2 and all(g >= 3.0 for g in gaps), (p3, gaps)     # never pressed while its strip shows time left
+# Utility + strip only: kept running by the strip alone (no picture saying "full")
+cfg_u2 = da.default_config(); su = da.slot_cfg(cfg_u2, 3)
+su.update(kind="utility", strip_only=True, bar_box=[0, 0, 100, 6], refresh_below=5)
+class StripSim2(StripSim):
+    def read(s):
+        out = super().read(); out[3].globe = None; return out
+ss2 = StripSim2()
+cu = da.FlaskController(ss2.read, ss2.press, clock=ss2.now, sleep=ss2.sleep, rng=random.Random(4), log=lambda m: None,
+                        **da.controller_options(cfg_u2))
+cu.run(11)
+p3b = [t for t, k in ss2.presses if k == 3]
+assert len(p3b) >= 2 and all(b - a >= 3.0 for a, b in zip(p3b, p3b[1:])), p3b
+print(f"strip-only flask: colour link presses {len(p3)}x, utility keeps it up {len(p3b)}x, never mid-duration - ok")

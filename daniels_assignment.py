@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.10.2"
+__version__ = "1.11.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -804,6 +804,29 @@ class ScreenGrabber:
         return img, (mon["left"], mon["top"])
 
 
+class StripModel:
+    """A flask tracked only by its timer strip: no flask picture, so how the flask looks never matters.
+    The strip's own colour (clicked when you set it up) is used, else the belt's strip colour."""
+
+    def __init__(self, strip_bgr=None):
+        self.strip_bgr = tuple(strip_bgr) if strip_bgr else None
+        self.bar_longest = 0
+
+    def read(self, bar_crop: Optional[np.ndarray], bar_bgr) -> SlotReading:
+        active, remaining = False, 0.0
+        colour = self.strip_bgr or bar_bgr
+        if bar_crop is not None and bar_crop.size and colour is not None:
+            dist = np.abs(bar_crop.astype(int) - np.array(colour)).max(axis=2)
+            hits = dist <= BAR_RGB_TOL
+            active = int(hits.sum()) >= BAR_MIN_PIXELS
+            if active:
+                along = hits.any(axis=0) if hits.shape[1] >= hits.shape[0] else hits.any(axis=1)
+                length = int(along.sum())
+                self.bar_longest = max(self.bar_longest, length)
+                remaining = length / max(1, self.bar_longest)
+        return SlotReading(False, False, active, 0.0, 0.0, None, 1.0, remaining, match=0.0, strip_only=True)
+
+
 def grab_slot_pictures(grabber: "ScreenGrabber", locator: "WindowLocator", cfg: dict) -> Optional[Dict[int, Optional[np.ndarray]]]:
     """One small screenshot of what's in each calibrated flask box right now (for the cards while idle).
     None = the window isn't open. A flask whose box is outside the window gets None."""
@@ -859,6 +882,7 @@ class SlotReading:
     globe: Optional[float] = None      # % of the linked globe's colour showing (None = no globe linked)
     match: float = 1.0                 # how well the flask's outline matches its calibration picture (0-1)
     calibrated: bool = True            # False = flask not set up: never pressed by its own rules, ignored by the belt check
+    strip_only: bool = False           # tracked by its timer strip alone (no flask picture)
 
 
 DEFAULT_SIMILARITY = 55   # calibration slider default (1-100)
@@ -1298,7 +1322,11 @@ class FlaskReader:
         self.frame_source = frame_source      # for testing on an image
         self.bar_bgr = tuple(reversed(cfg.get("bar_rgb", DEFAULT_BAR_RGB)))
         self.models: Dict[int, SlotModel] = {}
+        self.strips: Dict[int, StripModel] = {}
         for s in cfg["slots"]:
+            if s.get("strip_only") and s.get("bar_box"):
+                self.strips[s["slot"]] = StripModel(s.get("strip_bgr"))
+                continue
             if s["box"] is None or not ref_path(s["slot"]).exists():
                 continue                      # not set up: skipped (triggers can run without any flasks)
             self.models[s["slot"]] = model_for(s)
@@ -1321,7 +1349,8 @@ class FlaskReader:
                 self.globe_boxes[s["slot"]] = g["box"]
         self.trigger_values: Dict[int, Optional[float]] = {}
         self.trigger_crops: Dict[int, np.ndarray] = {}
-        self.bar_boxes = {s["slot"]: s["bar_box"] for s in cfg["slots"] if s["slot"] in self.models and s.get("bar_box")}
+        self.bar_boxes = {s["slot"]: s["bar_box"] for s in cfg["slots"]
+                          if (s["slot"] in self.models or s["slot"] in self.strips) and s.get("bar_box")}
         # Anything drawn outside the window (calibrated at another window size) is skipped, not read:
         # reading it would crash or read nonsense. `outside` names them so the app can say what to recalibrate.
         self.outside: List[str] = []
@@ -1335,6 +1364,7 @@ class FlaskReader:
                 del self.models[k]; self.bar_boxes.pop(k, None); self.outside.append(f"flask {k}")
             for k in [k for k, b in self.bar_boxes.items() if not fits(b)]:
                 del self.bar_boxes[k]; self.outside.append(f"flask {k}'s timer strip")
+                self.strips.pop(k, None)
             for k in [k for k, b in self.globe_boxes.items() if not fits(b)]:
                 del self.globe_boxes[k]; del self.globe_models[k]; self.outside.append(f"flask {k}'s globe link")
             for k in [k for k, b in self.trigger_boxes.items() if not fits(b)]:
@@ -1388,7 +1418,14 @@ class FlaskReader:
         self.problem = ""
         out = {}
         for s in self.cfg["slots"]:
-            if s["slot"] not in self.models:          # not set up: a blank reading, never pressed by its own rules
+            if s["slot"] in self.strips:              # timer strip only: just the strip is read
+                bar = None
+                if s["slot"] in self.bar_boxes:
+                    bx, by, bw, bh = self.bar_boxes[s["slot"]]
+                    bar = region[by - self.by0:by - self.by0 + bh, bx - self.bx0:bx - self.bx0 + bw]
+                    self.last_crops[s["slot"]] = (bar, bar)
+                out[s["slot"]] = self.strips[s["slot"]].read(bar, self.bar_bgr)
+            elif s["slot"] not in self.models:          # not set up: a blank reading, never pressed by its own rules
                 out[s["slot"]] = SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False)
             else:
                 x, y, w, h = s["box"]
@@ -1542,7 +1579,8 @@ class FlaskController:
             return
 
         # only flasks you use count: "Not used" flasks are ignored even if they were calibrated once
-        cal = {k: x for k, x in r.items() if x.calibrated and self.kinds.get(k) != "off"}
+        cal = {k: x for k, x in r.items() if x.calibrated and not x.strip_only and self.kinds.get(k) != "off"}
+        self.strip_slots = {k for k, x in r.items() if x.strip_only}
         if cal and sum(x.visible for x in cal.values()) < min(BELT_MIN_SEEN, len(cal)):
             missing = ", ".join(f"{k} ({x.match * 100:.0f}% match)" for k, x in sorted(cal.items()) if not x.visible)
             why = (f"the flask belt isn't on screen - flasks not recognised: {missing}. Loading screen, "
@@ -1659,9 +1697,10 @@ class FlaskController:
             rd = r[slot]
             low = (not rd.active) or rd.remaining * 100 < self.refresh_below.get(slot, 10) \
                 or self.slot_opts.get(slot, {}).get("use_while_running", False)
-            if (rd.visible and rd.full and low and self._can_schedule(slot, now)
+            ready = rd.strip_only or (rd.visible and rd.full)     # strip-only: no picture to say "full"
+            if (ready and low and self._can_schedule(slot, now)
                     and now - self.last_press.get(slot, -1e9) >= STRIP_WAIT):
-                self._schedule(slot, now)
+                self._schedule(slot, now, "timer strip finished" if rd.strip_only else "full")
         # globe link: also press a flask whenever its globe drops below the chosen %.
         # The first press waits the normal random delay; while the globe stays low, each next press is
         # timed exactly from the previous one (your 'press again after' range), not from the next check.
@@ -1698,7 +1737,7 @@ class FlaskController:
         moment right after a press, before its timer strip shows up."""
         if self.slot_opts.get(slot, {}).get("use_while_running"):
             return False                                   # you allowed this flask to be used while running
-        if self.kinds.get(slot) not in BAR_KINDS:
+        if self.kinds.get(slot) not in BAR_KINDS and slot not in getattr(self, "strip_slots", ()):
             return False                                   # no timer strip to wait for
         if now - self.last_press.get(slot, -1e9) < STRIP_WAIT:
             return True                                    # its strip hasn't shown up yet: no double press
@@ -1812,8 +1851,8 @@ class FlaskController:
                     heapq.heappush(self.queue, _Pending(nxt, p.slot))
                     self.queued.add(p.slot)
                     self.globe_repeat.add(p.slot)
-                if p.slot in self.globe_streak:
-                    pass                                     # globe press: the flask may well be empty - not a failed press
+                if p.slot in self.globe_streak or p.slot in getattr(self, "strip_slots", ()):
+                    pass                                     # globe press / strip-only flask: not checked by picture
                 elif self.verify_window > 0:                 # 0 = presses aren't checked (no town mode from them)
                     self.verify[p.slot] = now + self.verify_window
                 else:

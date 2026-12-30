@@ -2249,7 +2249,8 @@ class App(tk.Tk):
 
     def _calibrated(self) -> bool:
         """Ready to start: at least one flask OR one trigger is set up (the rest are just skipped)."""
-        flask = any(s["box"] and core.ref_path(s["slot"]).exists() for s in self.cfg["slots"])
+        flask = any((s["box"] and core.ref_path(s["slot"]).exists()) or (s.get("strip_only") and s.get("bar_box"))
+                    for s in self.cfg["slots"])
         trig = any(t.get("enabled", True) and t.get("box") and core.trigger_ref_path(t["id"]).exists()
                    for t in self.cfg.get("triggers", []))
         return flask or trig
@@ -2399,7 +2400,10 @@ class App(tk.Tk):
         for s in self.cfg["slots"]:
             card = self.cards[s["slot"]]
             p = core.ref_path(s["slot"])
-            if s["box"] and p.exists():
+            if s.get("strip_only") and s.get("bar_box"):
+                card.show_image(None, "tracked by timer strip only")
+                card.set_state("STRIP ONLY", GREY, "watching its timer strip", None)
+            elif s["box"] and p.exists():
                 if live is not None:
                     pic = live.get(s["slot"])
                     card.show_image(pic, "outside the window - recalibrate")
@@ -2432,7 +2436,7 @@ class App(tk.Tk):
         if live is None:
             return
         for s in self.cfg["slots"]:
-            if s["box"] and s["slot"] in live and core.ref_path(s["slot"]).exists():
+            if s["box"] and not s.get("strip_only") and s["slot"] in live and core.ref_path(s["slot"]).exists():
                 self.cards[s["slot"]].show_image(live[s["slot"]], "outside the window - recalibrate")
 
     def _show_live(self):
@@ -2447,6 +2451,15 @@ class App(tk.Tk):
             return
         for slot, rd in r.items():
             card = self.cards[slot]
+            if rd.strip_only:
+                card.show_image(None, "tracked by timer strip only")
+                if card.kind == "off":
+                    card.set_state("NOT USED", GREY, "ignored", None)
+                elif rd.active:
+                    card.set_state("RUNNING", "#3d7fc9", f"strip {rd.remaining:.0%} left", True)
+                else:
+                    card.set_state("READY", GREEN, "strip finished", False)
+                continue
             if slot in crops:
                 card.show_image(crops[slot])
             else:
@@ -2565,8 +2578,70 @@ class App(tk.Tk):
             m.add_command(label="Unlink the globe", command=lambda: self.unlink_globe(slot))
         else:
             m.add_command(label="Link to a globe (red life / blue mana)…", command=lambda: self.pick_globe(slot))
+        m.add_separator()
+        if sc.get("strip_only"):
+            m.add_command(label="✓ Tracked by its timer strip only (no flask picture)", state="disabled")
+            m.add_command(label="Pick the timer strip again…", command=lambda: self.pick_strip(slot))
+            m.add_command(label="Stop tracking by timer strip only", command=lambda: self.unset_strip(slot))
+        else:
+            m.add_command(label="Track by timer strip only… (for flasks that change how they look)",
+                          command=lambda: self.pick_strip(slot))
+        m.add_separator()
         m.add_command(label=f"Settings for flask {slot}…", command=lambda: self.flask_settings(slot))
         m.tk_popup(x, y)
+
+    def pick_strip(self, slot: int):
+        """Track a flask by its timer strip alone: draw a box round the strip and click its colour."""
+        if self.engine.mode != "idle":
+            messagebox.showinfo(core.APP, "Stop first, then pick the timer strip.")
+            return
+        self._save_window()
+        sc = core.slot_cfg(self.cfg, slot)
+        if not messagebox.askokcancel(core.APP, f"Use flask {slot} in your program so its timer strip is showing "
+                                      "and nearly FULL (just used).\n\nWhen you click OK this window hides for a moment "
+                                      "and takes a picture. Then draw a box round the whole strip (its full length) and "
+                                      "click the strip's colour."):
+            return
+        img = self._capture()
+        if img is None:
+            return
+        self._note_window_size(img)
+        pseudo = {"name": f"Flask {slot} timer strip", "box": sc.get("bar_box") if sc.get("strip_only") else None,
+                  "similarity": core.DEFAULT_SIMILARITY, "pick_mode": "box"}
+        dlg = TriggerCalibDialog(self, img, pseudo, edits_key=None)
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        pts = dlg.result.get("points") or []
+        if not pts:
+            messagebox.showinfo(core.APP, "Click the strip's colour inside the box too, then save.")
+            return
+        cols = []
+        for px, py in pts:
+            patch = img[max(0, py - 1):py + 2, max(0, px - 1):px + 2].reshape(-1, 3)
+            cols.append(np.median(patch, axis=0))
+        bgr = [int(v) for v in np.median(np.array(cols), axis=0)]
+        sc.update(strip_only=True, bar_box=list(dlg.result["box"]), strip_bgr=bgr)
+        if sc.get("kind") in ("life", "mana", "quicksilver", "off"):
+            pass                                         # role stays yours; Utility = keep it running by the strip
+        core.save_config(self.cfg)
+        self._build_cards()
+        self.refresh_cards_idle()
+        self._update_buttons()
+        self.write_log(f"Flask {slot} is tracked by its timer strip only. It's never pressed while the strip shows "
+                       f"time left (Settings for flask {slot} → While it's running). Press it with a colour link "
+                       f"(Link to a globe), or set it to Utility to keep it running whenever the strip ends.")
+
+    def unset_strip(self, slot: int):
+        sc = core.slot_cfg(self.cfg, slot)
+        sc.pop("strip_only", None); sc.pop("strip_bgr", None)
+        if not (sc.get("box") and core.ref_path(slot).exists()):
+            sc["bar_box"] = None
+        core.save_config(self.cfg)
+        self._build_cards()
+        self.refresh_cards_idle()
+        self._update_buttons()
+        self.write_log(f"Flask {slot} is no longer tracked by its timer strip only.")
 
     def _apply_live(self) -> str:
         """Push flask changes into the running controller. Returns a note for the log."""
@@ -2598,7 +2673,7 @@ class App(tk.Tk):
         if not dlg.result:
             return
         x, y, w, h = dlg.result["box"]
-        core.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        core.globe_ref_path(slot).parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(core.globe_ref_path(slot)), img[y:y + h, x:x + w])
         core.save_edits(f"globe{slot}", dlg.result.get("edits"))
         g.update(box=dlg.result["box"], liquid_points=[[px - x, py - y] for px, py in dlg.result["points"]],

@@ -97,6 +97,13 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   so it fills the taskbar slot; larger sizes keep the tile. Dan's rule: the taskbar icon must match the app's
   picture in Dan's Workshop (assets/app_daniels-assignment.png there).
 
+## Timer strip only (1.11.0)
+- Per flask (name menu -> "Track by timer strip only…"): `strip_only`, `bar_box`, `strip_bgr` (clicked strip colour).
+  No flask picture: `StripModel` reads just the strip (active/remaining vs longest seen); SlotReading.strip_only.
+  Not counted by the belt check, presses not verified by picture. `_still_running` applies to strip-only flasks
+  whatever their role. Pressed by a colour/globe link, or as Utility (kept running: pressed when the strip is
+  under refresh_below, no FULL needed). Card shows STRIP ONLY / RUNNING n% / READY.
+
 ## Card pictures (1.10.2)
 - Idle: cards show what's in each flask box NOW (`grab_slot_pictures`, one small grab of the boxes' area, every
   ~1.5 s, only while this window is visible). Window not open -> the saved calibration picture, labelled
