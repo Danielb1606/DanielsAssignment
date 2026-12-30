@@ -1302,7 +1302,11 @@ class SettingsPage(tk.Frame):
         super().__init__(parent, bg=G.BG)
         self.app = app
         st = core.get_settings(app.cfg)
-        label(self, "Settings", fg=G.GOLD, font=G.TITLE_FONT, bg=G.BG).pack(anchor="w")
+        # the page scrolls when the window is too short for it
+        self.scroll = G.ScrollBody(self, G.BG)
+        self.scroll.pack(fill="both", expand=True)
+        self.root_ = self.scroll.inner
+        label(self.root_, "Settings", fg=G.GOLD, font=G.TITLE_FONT, bg=G.BG).pack(anchor="w")
         # theme
         box = self._box("Look")
         r = tk.Frame(box, bg=G.PANEL)
@@ -1338,18 +1342,30 @@ class SettingsPage(tk.Frame):
         label(box, f"Start / stop recording with {core.hotkey_label(st.get('hotkey_record', ''))} or the ● Record "
                    "button on the Macros page. Positions are saved relative to the game window.",
               fg=G.MUTED, font=G.SMALL).pack(anchor="w", pady=(4, 0))
+        # watches
+        box = self._box("Watches")
+        self.wv = {}
+        for key, text in (("watch_follow_pause", "F8 pause holds the watches too (and your program looking paused)"),
+                          ("watch_follow_town", "Town mode holds the watches too")):
+            self.wv[key] = tk.BooleanVar(value=bool(st.get(key, True)))
+            check(box, text, self.wv[key], self._watch_opts).pack(anchor="w")
+        label(box, "Watches are started and stopped on the Watches page"
+                   + (f" or with {core.hotkey_label(st['hotkey_watches'])}." if st.get("hotkey_watches")
+                      else " (you can give them a hotkey in All settings)."),
+              fg=G.MUTED, font=G.SMALL).pack(anchor="w", pady=(4, 0))
         # hotkeys + everything else
         box = self._box("Hotkeys and everything else")
         for k, name in core.HOTKEY_NAMES.items():
             r = tk.Frame(box, bg=G.PANEL)
             r.pack(fill="x")
             label(r, name, fg=G.MUTED, width=32, anchor="w").pack(side="left")
-            label(r, core.hotkey_label(st.get(k, "")), font=G.H_FONT).pack(side="left")
+            label(r, core.hotkey_label(st.get(k, "")) if st.get(k) else "none", font=G.H_FONT,
+                  fg=G.TEXT if st.get(k) else G.MUTED).pack(side="left")
         G.button(box, "⚙  All settings (hotkeys, flask keys, timing, Advanced)…", self.app.open_settings,
                  font=G.FONT, pady=5).pack(anchor="w", pady=(8, 2))
 
     def _box(self, title):
-        f = tk.Frame(self, bg=G.PANEL, highlightthickness=1, highlightbackground=G.BORDER)
+        f = tk.Frame(self.root_, bg=G.PANEL, highlightthickness=1, highlightbackground=G.BORDER)
         f.pack(fill="x", pady=6)
         label(f, title.upper(), fg=G.MUTED, font=(G.FONT_BOLD, 9)).pack(anchor="w", padx=12, pady=(8, 2))
         inner = tk.Frame(f, bg=G.PANEL)
@@ -1365,6 +1381,12 @@ class SettingsPage(tk.Frame):
         self.app.cfg.setdefault("settings", {})["theme"] = key
         core.save_config(self.app.cfg)
         self.app.restart_ui()
+
+    def _watch_opts(self):
+        st = self.app.cfg.setdefault("settings", {})
+        for k, v in self.wv.items():
+            st[k] = bool(v.get())
+        core.save_config(self.app.cfg)            # read live by the watches (no restart needed)
 
     def _rec_opts(self):
         st = self.app.cfg.setdefault("settings", {})

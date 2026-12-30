@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "2.0.3"
+__version__ = "2.1.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -105,6 +105,10 @@ DEFAULT_SETTINGS = {
     "last_page": "flasks",
     "macros_on": True,
     "record_keys": True, "record_clicks": True, "record_scroll": True, "record_moves": False,
+    # watches (2.1.0): their own on/off, no hotkey unless Dan sets one; he chooses what holds them
+    "hotkey_watches": "",
+    "watch_follow_pause": True,     # F8 pause (and your program looking paused) holds watches too
+    "watch_follow_town": True,      # town mode holds watches too
 }
 # Every number the app uses inside, adjustable under Settings -> Advanced.
 # (setting key, label, help, default, min, max, module variable, factor from setting to variable)
@@ -157,7 +161,8 @@ def apply_advanced(st: dict) -> None:
 
 HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Town mode on / off",
                 "hotkey_panic": "Stop all macros", "hotkey_record": "Record a macro (start / stop)",
-                "hotkey_pick": "Pick the colour under the mouse"}
+                "hotkey_pick": "Pick the colour under the mouse",
+                "hotkey_watches": "Watches on / off"}
 MODIFIERS = ("ctrl", "alt", "shift")
 
 
@@ -416,6 +421,13 @@ def apply_edits(mask: np.ndarray, edits: Optional[np.ndarray]) -> np.ndarray:
     if edits is None or edits.shape != mask.shape:
         return mask
     return (mask | (edits == EDIT_ADD)) & ~(edits == EDIT_REMOVE)
+
+
+def watch_only_cfg(cfg: dict) -> dict:
+    """The config with every flask switched off, for the watches' own reader: it reads just the watch areas."""
+    out = dict(cfg)
+    out["slots"] = [dict(s, box=None, bar_box=None, strip_only=False, globe=None) for s in cfg["slots"]]
+    return out
 
 
 def controller_options(cfg: dict) -> dict:
@@ -1501,8 +1513,10 @@ class FlaskController:
                  press_key: Optional[Callable[[str], bool]] = None,
                  kinds: Optional[Dict[int, str]] = None,
                  refresh_below: Optional[Dict[int, float]] = None,
-                 slot_opts: Optional[Dict[int, dict]] = None):
+                 slot_opts: Optional[Dict[int, dict]] = None,
+                 external_hold: Callable[[], str] = lambda: ""):
         self.read, self.press = read, press
+        self.external_hold = external_hold     # a reason from outside to hold the triggers ("" = none)
         self.kinds = dict(kinds or SLOT_KINDS)
         self.quick = tuple(sorted(sl for sl, k in self.kinds.items() if k == "quicksilver"))
         self.instill = tuple(sorted(sl for sl, k in self.kinds.items() if k in ("life", "mana")))
@@ -1629,7 +1643,7 @@ class FlaskController:
             heapq.heapify(self.queue)
             self.queued = {q for q in self.queued if q >= TRIGGER_TAG}
             self.globe_repeat.clear()
-            if not (self.triggers_need_belt or self.paused or self.town_mode):
+            if not (self.triggers_need_belt or self.paused or self.town_mode) and not self._held_outside():
                 self._run_triggers(now)
             return
         self.hidden_streak = 0
@@ -1700,7 +1714,7 @@ class FlaskController:
             return
         self._hold(("town mode (turned on by you)" if self.town_manual else "town mode") + " - press F9 to turn it off"
                    if self.town_mode else "")
-        if not self.town_mode:
+        if not self.town_mode and not self._held_outside():
             self._run_triggers(now)
         if self.town_mode:
             # every few seconds, quietly try one quicksilver; if it works, town mode ends
@@ -1801,6 +1815,12 @@ class FlaskController:
             self.failed_slots.discard(sl)
         self.log("Flask settings updated.")
 
+    def _held_outside(self) -> bool:
+        why = self.external_hold() if self.triggers else ""
+        if why:
+            self._hold(why, key="outside:" + why)
+        return bool(why)
+
     def _run_triggers(self, now: float) -> None:
         values = self.read_triggers() or {}
         for i, t in enumerate(self.triggers):
@@ -1860,8 +1880,8 @@ class FlaskController:
                 continue
             if p.slot >= TRIGGER_TAG:
                 t = self.triggers[p.slot - TRIGGER_TAG]
-                if not self.tstate[t["id"]]["gone"]:
-                    continue                          # it came back meanwhile
+                if not self.tstate[t["id"]]["gone"] or self.external_hold():
+                    continue                          # it came back meanwhile / held (pause, town mode)
                 if self.press_key(t["key"]):
                     self.log(f"[{now:8.3f}] {t['name']}: pressed {hotkey_label(t['key'])}")
                     self.focus_lost = False

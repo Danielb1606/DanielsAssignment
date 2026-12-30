@@ -9,7 +9,7 @@ import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -165,6 +165,8 @@ class Engine:
     def start(self, mode: str) -> None:
         self.stop()
         cfg = core.load_config()
+        if mode == "run":
+            cfg = dict(cfg, triggers=[])          # watches have their own engine now (WatchEngine)
         try:
             reader, loc = self._reader(cfg)
         except SystemExit as e:
@@ -202,8 +204,7 @@ class Engine:
                 self.log(f"Key sending: using the fallback method ({sender.fallback_reason}).")
             self.controller = core.FlaskController(
                 lambda: self._read_and_store(reader), sender, log=self.log, settings=settings,
-                triggers=[t for t in cfg.get("triggers", []) if t["id"] in reader.trigger_models],
-                read_triggers=lambda: reader.trigger_values, press_key=sender.press_combo,
+                triggers=[], press_key=sender.press_combo,
                 **core.controller_options(cfg))
             self.controller.on_town = lambda on: self.log_q.put("__TOWN_ON__" if on else "__TOWN_OFF__")
             target = self._run_loop
@@ -258,6 +259,100 @@ class Engine:
             self.crops = {}
             self.trig_values = {}
             self.trig_crops = {}
+
+
+class WatchEngine:
+    """Runs the watches (colour areas -> key presses) on their own, started and stopped from the
+    Watches page or its hotkey - not tied to the flasks. `hold()` (from the app) says when Dan's
+    choices make them wait: F8 pause, town mode, the belt."""
+
+    def __init__(self, log_q: "queue.Queue[str]", hold: Callable[[], str]):
+        self.log_q = log_q
+        self.hold = hold
+        self.thread: Optional[threading.Thread] = None
+        self.controller: Optional[core.FlaskController] = None
+        self.reader: Optional[core.FlaskReader] = None
+        self.lock = threading.Lock()
+        self.values: Dict[int, Optional[float]] = {}
+        self.crops: Dict[int, np.ndarray] = {}
+        self.error: Optional[str] = None
+
+    @property
+    def running(self) -> bool:
+        return self.controller is not None
+
+    def log(self, msg: str) -> None:
+        self.log_q.put(msg)
+
+    def start(self) -> bool:
+        self.stop(quiet=True)
+        cfg = core.load_config()
+        on = [t for t in cfg.get("triggers", []) if t.get("enabled", True)]
+        if not on:
+            self.error = "No watch is switched on - tick one on the Watches page first."
+            return False
+        try:
+            loc = core.WindowLocator(cfg["window_title"], cfg.get("screen_origin", (0, 0)))
+            reader = core.FlaskReader(core.watch_only_cfg(cfg), loc, core.ScreenGrabber())
+        except SystemExit:
+            self.error = "No watch is set up yet - Calibrate one first."
+            return False
+        except Exception as e:
+            core.note_error("watches start")
+            self.error = f"Couldn't start the watches: {e.__class__.__name__}: {e}"
+            return False
+        if reader.outside:
+            self.log("Watches skipped - outside your program's window (calibrated at another window size): "
+                     + ", ".join(reader.outside) + ".")
+        self.error = None
+        settings = core.get_settings(cfg)
+        sender = core.KeySender(cfg, loc)
+
+        def read():
+            r = reader.read()
+            with self.lock:
+                self.values = dict(reader.trigger_values)
+                self.crops = {k: c.copy() for k, c in reader.trigger_crops.items()}
+            return r
+
+        trigs = [t for t in on if t["id"] in reader.trigger_models]
+        self.reader = reader
+        self.controller = core.FlaskController(
+            read, lambda slot: False, log=self.log, settings=settings, triggers=trigs,
+            read_triggers=lambda: reader.trigger_values, press_key=sender.press_combo,
+            kinds={s["slot"]: "off" for s in cfg["slots"]}, external_hold=self.hold)
+        self.controller.triggers_need_belt = False      # the belt is the flasks' business (handled in hold())
+        self.thread = threading.Thread(target=self._loop, args=(self.controller,), daemon=True, name="watches")
+        self.thread.start()
+        names = ", ".join(t["name"] for t in trigs) or "none"
+        self.log(f"Watches ON ({names}).")
+        return True
+
+    def _loop(self, c) -> None:
+        try:
+            c.run()
+        except Exception as e:
+            core.note_error("watches")
+            self.log(f"Watches stopped because of an error: {e}")
+        g = getattr(self.reader, "grabber", None)
+        if g is not None and hasattr(g, "close"):
+            try:
+                g.close()
+            except Exception:
+                pass
+
+    def stop(self, quiet: bool = False) -> None:
+        c, self.controller = self.controller, None
+        if c is not None:
+            c.running = False
+            if self.thread and self.thread.is_alive() and self.thread is not threading.current_thread():
+                self.thread.join(timeout=2)
+            if not quiet:
+                self.log("Watches OFF.")
+        self.thread = None
+        self.reader = None
+        with self.lock:
+            self.values, self.crops = {}, {}
 
 
 class Loupe:
@@ -1467,6 +1562,10 @@ class TriggerRow(tk.Frame):
         self.pill.pack(pady=(6, 4))
         btns = tk.Frame(right, bg=PANEL)
         btns.pack()
+        self.on_var = tk.BooleanVar(value=bool(trig.get("enabled", True)))
+        tk.Checkbutton(btns, text="on", variable=self.on_var, command=lambda: app.set_watch_on(self.tid, self.on_var.get()),
+                       bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL, activeforeground=TEXT,
+                       font=SMALL, highlightthickness=0, cursor="hand2").pack(side="left", padx=(0, 6))
         button(btns, "Calibrate", lambda: app.calibrate_trigger(self.tid), font=SMALL, pady=3).pack(side="left", padx=2)
         button(btns, "Edit", lambda: app.edit_trigger(self.tid), font=SMALL, pady=3).pack(side="left", padx=2)
         self._photo = None
@@ -1611,7 +1710,9 @@ def ask_text(parent, prompt: str, initial: str = "") -> Optional[str]:
 class ScrollBody(tk.Frame):
     """A vertically scrolling area (for dialogs that can be taller than the screen). Put widgets in .inner."""
 
-    def __init__(self, parent, bg, max_h: int):
+    def __init__(self, parent, bg, max_h: int = 0):
+        """max_h > 0: the area is at most that tall (dialogs). 0: it fills whatever space it's packed into
+        (pages) and scrolls when its content is taller."""
         super().__init__(parent, bg=bg)
         self.max_h = max_h
         self.cv = tk.Canvas(self, bg=bg, highlightthickness=0, borderwidth=0)
@@ -1621,20 +1722,28 @@ class ScrollBody(tk.Frame):
         self.cv.configure(yscrollcommand=self.sb.set)
         self.cv.pack(side="left", fill="both", expand=True)
         self.inner.bind("<Configure>", self._fit)
-        self.cv.bind("<Configure>", lambda e: self.cv.itemconfigure(self._win, width=e.width))
+        self.cv.bind("<Configure>", lambda e: (self.cv.itemconfigure(self._win, width=e.width), self._fit()))
         self.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._wheel))
         self.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"))
 
+    def _room(self) -> int:
+        return self.max_h if self.max_h > 0 else max(1, self.cv.winfo_height())
+
     def _fit(self, _e=None):
         w, h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
-        self.cv.configure(width=w, height=min(h, self.max_h), scrollregion=(0, 0, w, h))
-        if h > self.max_h:
-            self.sb.pack(side="right", fill="y")
+        if self.max_h > 0:
+            self.cv.configure(width=w, height=min(h, self.max_h), scrollregion=(0, 0, w, h))
+        else:
+            self.cv.configure(scrollregion=(0, 0, w, h))
+        if h > self._room():
+            if not self.sb.winfo_ismapped():
+                self.sb.pack(side="right", fill="y", before=self.cv)
         else:
             self.sb.pack_forget()
+            self.cv.yview_moveto(0)
 
     def _wheel(self, e):
-        if self.cv.winfo_exists() and self.inner.winfo_reqheight() > self.max_h:
+        if self.cv.winfo_exists() and self.inner.winfo_reqheight() > self._room():
             self.cv.yview_scroll(-int(e.delta / 120), "units")
 
 
@@ -2033,6 +2142,8 @@ class App(tk.Tk):
         self.minsize(820, 640)
         self.log_q: "queue.Queue[str]" = queue.Queue()
         self.engine = Engine(self.log_q)
+        self.paused_all = False            # F8 (also holds the watches if Dan chose so)
+        self.watch_engine = WatchEngine(self.log_q, self._watch_hold)
         self.cfg = core.load_config()
         # hotkeys added in 2.0 get their (clash-free) key picked once and saved, so they never move later
         saved = self.cfg.setdefault("settings", {})
@@ -2216,12 +2327,20 @@ class App(tk.Tk):
         tk.Label(th, text="colour areas that press a key when the colour drops - macros can use them as checks too",
                  bg=BG, fg=MUTED, font=SMALL).pack(side="left", padx=8)
         button(th, "+  Add watch", self.add_trigger, font=SMALL, pady=3).pack(side="right")
+        wbar = tk.Frame(wp, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        wbar.pack(fill="x", padx=18, pady=(8, 0))
+        self.watch_btn = button(wbar, "▶  Start watches", self.toggle_watches, kind="go", font=H_FONT, pady=6, padx=16)
+        self.watch_btn.pack(side="left", padx=10, pady=8)
+        self.watch_state = tk.Label(wbar, text="", bg=PANEL, fg=MUTED, font=FONT, anchor="w", justify="left")
+        self.watch_state.pack(side="left", fill="x", expand=True, padx=6)
+        self.watch_state.bind("<Configure>", lambda e: self.watch_state.config(wraplength=max(150, e.width - 6)))
         self.trig_frame = tk.Frame(wp, bg=BG)
         self.trig_frame.pack(fill="x", padx=18, pady=(6, 0))
         self.trig_rows: Dict[int, TriggerRow] = {}
         self._rebuild_triggers()
-        tk.Label(wp, text="Watches run while flask automation is running (Start / F7), or in Test mode.",
-                 bg=BG, fg=MUTED, font=SMALL).pack(anchor="w", padx=20, pady=8)
+        tk.Label(wp, text="Watches run on their own - not tied to the flasks' Start (F7). Tick a watch's “on” box "
+                          "to include it. Flask Test mode also shows their readings.",
+                 bg=BG, fg=MUTED, font=SMALL, wraplength=900, justify="left").pack(anchor="w", padx=20, pady=8)
 
         # ---- Activity page
         logf = tk.Frame(self.pages["activity"], bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
@@ -2485,6 +2604,7 @@ class App(tk.Tk):
         self._fill_profiles()
         self._build_cards()
         self._rebuild_triggers()
+        self._restart_watches()                 # the other profile's watches (if they were running)
         self._resized = False
         self.refresh_cards_idle()
         self._update_window_status()
@@ -2587,6 +2707,7 @@ class App(tk.Tk):
             self.write_log(f"Program window set to “{title}”." if title else "Program window cleared.")
             self._fill_profiles()
             self.macros_changed()
+            self._restart_watches()
         self._update_window_status()
         self._update_buttons()
 
@@ -2603,12 +2724,9 @@ class App(tk.Tk):
             self.win_status.config(text="●  Not open", fg=RED)
 
     def _calibrated(self) -> bool:
-        """Ready to start: at least one flask OR one trigger is set up (the rest are just skipped)."""
-        flask = any((s["box"] and core.ref_path(s["slot"]).exists()) or (s.get("strip_only") and s.get("bar_box"))
-                    for s in self.cfg["slots"])
-        trig = any(t.get("enabled", True) and t.get("box") and core.trigger_ref_path(t["id"]).exists()
-                   for t in self.cfg.get("triggers", []))
-        return flask or trig
+        """Flask Start needs at least one flask set up (the rest are skipped). Watches start on their own page."""
+        return any((s["box"] and core.ref_path(s["slot"]).exists()) or (s.get("strip_only") and s.get("bar_box"))
+                   for s in self.cfg["slots"])
 
     def _update_buttons(self):
         mode = self.engine.mode
@@ -2648,7 +2766,7 @@ class App(tk.Tk):
                 lbl.config(bg=PANEL, fg=MUTED, text=f"{i + 1}  " + lbl.cget("text")[3:])
         hints = [
             "Choose your program in “Program window” below (open it first, then press ⟳ if it's not listed).",
-            "Make every flask full in your program, then click “Calibrate all flasks” (or just set up a trigger below).",
+            "Make every flask full in your program, then click “Calibrate all flasks”. (Watches have their own Start on the Watches page.)",
             "Click “Test mode” and use a flask in your program — its card should turn NOT FULL.",
             "All set. Click Start (or use Compact mode to keep a small status bar on top).",
         ]
@@ -2732,6 +2850,8 @@ class App(tk.Tk):
             page.show_editor()
         if hasattr(self, "macro_mgr"):
             self.macro_mgr.set_cfg(self.cfg)
+        if hasattr(self, "watch_engine"):
+            self._restart_watches()               # new timings / keys / calibration
 
     def pause_hotkeys(self, on: bool) -> None:
         """While a key is being typed in (hotkey dialogs): no hotkey or macro fires."""
@@ -3129,6 +3249,7 @@ class App(tk.Tk):
             if not self.can_start():
                 self._update_buttons()
                 return
+            self.paused_all = False
             self.engine.start("run")
             if self.engine.error:
                 messagebox.showerror(core.APP, self.engine.error)
@@ -3204,10 +3325,11 @@ class App(tk.Tk):
             trigs.append(t)
         core.save_config(self.cfg)
         self._rebuild_triggers()
+        self._restart_watches()
 
     def add_trigger(self):
-        if self.engine.mode != "idle":
-            messagebox.showinfo(core.APP, "Stop first, then add the trigger.")
+        if self.engine.mode == "test":
+            messagebox.showinfo(core.APP, "Stop Test mode first, then add the watch.")
             return
         t = core.new_trigger(self.cfg)
         dlg = TriggerEditDialog(self, t, is_new=True)
@@ -3218,8 +3340,8 @@ class App(tk.Tk):
             self.calibrate_trigger(dlg.result["id"])
 
     def edit_trigger(self, tid: int):
-        if self.engine.mode != "idle":
-            messagebox.showinfo(core.APP, "Stop first, then edit the trigger.")
+        if self.engine.mode == "test":
+            messagebox.showinfo(core.APP, "Stop Test mode first, then edit the watch.")
             return
         t = next(x for x in self.cfg["triggers"] if x["id"] == tid)
         dlg = TriggerEditDialog(self, t, is_new=False)
@@ -3238,8 +3360,8 @@ class App(tk.Tk):
             self.write_log(f"Saved trigger “{dlg.result['name']}”.")
 
     def calibrate_trigger(self, tid: int):
-        if self.engine.mode != "idle":
-            messagebox.showinfo(core.APP, "Stop first, then calibrate.")
+        if self.engine.mode == "test":
+            messagebox.showinfo(core.APP, "Stop Test mode first, then calibrate.")
             return
         self._save_window()
         t = next(x for x in self.cfg["triggers"] if x["id"] == tid)
@@ -3264,23 +3386,32 @@ class App(tk.Tk):
         self.write_log(f"Calibrated trigger “{t['name']}”. Check it in Test mode.")
 
     def _show_triggers_live(self):
-        live = self.engine.mode in ("test", "run")
-        with self.engine.lock:
-            vals = dict(self.engine.trig_values)
-            crops = dict(self.engine.trig_crops)
-        c = self.engine.controller
+        we = self.watch_engine
+        if we.running:                           # the watches' own engine
+            live = True
+            with we.lock:
+                vals, crops = dict(we.values), dict(we.crops)
+            c = we.controller
+        else:                                    # flask Test mode shows what they'd do
+            live = self.engine.mode == "test"
+            with self.engine.lock:
+                vals = dict(self.engine.trig_values)
+                crops = dict(self.engine.trig_crops)
+            c = None
         for t in self.cfg.get("triggers", []):
             row = self.trig_rows.get(t["id"])
             if row is None:
                 continue
             v = vals.get(t["id"])
             gone = None
-            hold = getattr(c, "hold_reason", "") if c is not None else ""
+            hold = (self._watch_hold() or getattr(c, "hold_reason", "")) if c is not None else ""
             if c is not None and t["id"] in c.tstate:
                 gone = c.tstate[t["id"]]["gone"]
             elif v is not None:
                 gone = v < t["fire_below"]
-            row.update_view(t, v, crops.get(t["id"]) if live else None, gone, live, self.engine.mode == "test", hold)
+            row.update_view(t, v, crops.get(t["id"]) if live else None, gone, live,
+                            self.engine.mode == "test" and not we.running, hold)
+        self._update_watch_bar()
 
     def _hotkey(self, name: str):
         if name == "hotkey_toggle":
@@ -3291,8 +3422,11 @@ class App(tk.Tk):
                 self.write_log("Started (hotkey)." if self.engine.mode == "run" else "Stopped (hotkey).")
             else:
                 self.write_log("Hotkey: can't start yet - " + self.guide_hint.cget("text"))
-        elif name == "hotkey_pause" and self.engine.mode == "run":
+        elif name == "hotkey_pause" and (self.engine.mode == "run" or self.watch_engine.running):
             self._toggle_pause()
+        elif name == "hotkey_watches":
+            self.toggle_watches()
+            self.write_log("Watches on (hotkey)." if self.watch_engine.running else "Watches off (hotkey).")
         elif name == "hotkey_town" and self.engine.mode == "run":
             self._toggle_town()
         elif name == "hotkey_panic":
@@ -3312,7 +3446,80 @@ class App(tk.Tk):
         c = self.engine.controller
         if c:
             c.paused = not c.paused
+            self.paused_all = c.paused
             self.write_log("Paused." if c.paused else "Resumed.")
+        elif self.watch_engine.running:
+            if not core.get_settings(self.cfg).get("watch_follow_pause", True):
+                self.write_log("F8: the watches don't follow pause (Settings → Watches).")
+                return
+            self.paused_all = not self.paused_all
+            self.write_log("Watches paused (F8)." if self.paused_all else "Watches resumed.")
+
+    def _watch_hold(self) -> str:
+        """Why the watches must wait right now ("" = they may press). Called from the watches' thread."""
+        st = self.cfg.get("settings", {})
+        c = self.engine.controller if self.engine.mode == "run" else None
+        if st.get("watch_follow_pause", True):
+            if self.paused_all:
+                return "paused (F8)"
+            if c is not None and c.program_paused:
+                return "your program looks paused (dimmed)"
+        if st.get("watch_follow_town", True) and c is not None and c.town_mode:
+            return "town mode (F9)"
+        if st.get("triggers_need_belt", False) and c is not None and "belt" in (c.hold_reason or ""):
+            return "flask belt not seen"
+        return ""
+
+    def toggle_watches(self):
+        if self.watch_engine.running:
+            self.watch_engine.stop()
+            self.paused_all = self.paused_all and self.engine.mode == "run"
+        else:
+            self._auto_profile(force=True)
+            if not self.cfg.get("window_title"):
+                messagebox.showinfo(core.APP, "Choose your program in “Program window” first.")
+                return
+            if not self.watch_engine.start():
+                messagebox.showinfo(core.APP, self.watch_engine.error or "Couldn't start the watches.")
+        self._update_watch_bar()
+        self._show_triggers_live()
+
+    def _restart_watches(self, why: str = "") -> None:
+        """Settings of a watch changed while they run: pick the change up straight away."""
+        if self.watch_engine.running:
+            self.watch_engine.stop(quiet=True)
+            if not self.watch_engine.start():
+                self.write_log("Watches OFF - " + (self.watch_engine.error or "couldn't restart them") + ".")
+            elif why:
+                self.write_log(why)
+        self._update_watch_bar()
+
+    def _update_watch_bar(self):
+        if not hasattr(self, "watch_btn"):
+            return
+        st = core.get_settings(self.cfg)
+        on = [t for t in self.cfg.get("triggers", []) if t.get("enabled", True)]
+        hk = f"   ·   {core.hotkey_label(st['hotkey_watches'])} starts / stops them" if st.get("hotkey_watches") else ""
+        if self.watch_engine.running:
+            set_button(self.watch_btn, "■  Stop watches", "danger")
+            hold = self._watch_hold()
+            if not hold:
+                hold = getattr(self.watch_engine.controller, "hold_reason", "") or ""
+            self.watch_state.config(text=f"RUNNING - {len(on)} on" + (f"  ·  waiting: {hold}" if hold else "") + hk,
+                                    fg=ORANGE if hold else GREEN)
+        else:
+            set_button(self.watch_btn, "▶  Start watches", "go")
+            self.watch_state.config(text=f"Stopped - {len(on)} of {len(self.cfg.get('triggers', []))} switched on" + hk,
+                                    fg=MUTED)
+
+    def set_watch_on(self, tid: int, on: bool):
+        t = next((x for x in self.cfg.get("triggers", []) if x["id"] == tid), None)
+        if t is None:
+            return
+        t["enabled"] = bool(on)
+        core.save_config(self.cfg)
+        self._restart_watches(f"“{t['name']}” {'on' if on else 'off'}.")
+        self._show_triggers_live()
 
     def _set_auto_town(self):
         on = bool(self.auto_town_var.get())
@@ -3447,9 +3654,12 @@ class App(tk.Tk):
         elif self.engine.reader is not None and bool(self.engine.reader.size_mismatch) != self._resized:
             self._check_resize()
         self._update_guide()
-        if (self.engine.mode in ("test", "run") or getattr(self, "_trig_was_live", False)) and self._window_visible():
+        live_now = self.engine.mode == "test" or self.watch_engine.running
+        if (live_now or getattr(self, "_trig_was_live", False)) and self._window_visible():
             self._show_triggers_live()
-        self._trig_was_live = self.engine.mode in ("test", "run")
+        elif self._tick_n % 4 == 0 and hasattr(self, "watch_state"):
+            self._update_watch_bar()
+        self._trig_was_live = live_now
         if self.mini is not None:
             with self.engine.lock:
                 r = self.engine.latest
@@ -3548,6 +3758,7 @@ class App(tk.Tk):
             pass
         self.hotkeys.stop()
         self.engine.stop()
+        self.watch_engine.stop(quiet=True)
         if self.mini is not None:
             self.mini.destroy()
         self.destroy()

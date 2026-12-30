@@ -15,7 +15,7 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
 `daniels-assignment` tile at `apps\Daniels Macro Recorder\` (the hub renames the old folder + exe).
 
 ## Layout + themes (2.0.0, Dan picked layout "A")
-- Sidebar pages: Flasks, Macros, Watches (= triggers), Activity (log), Settings. Footer status line.
+- Sidebar pages: Flasks, Macros, Watches (= triggers, own Start/Stop since 2.1.0), Activity (log), Settings. Footer status line.
   Profile + Program window bar above every page. Last page remembered (settings.last_page).
 - 5 themes in themes.py (graphite = default, neon, arcane, ember, terminal); chosen on Settings, saved as
   settings.theme; the app rebuilds itself (`app.restart` -> launch() loop). gui.apply_theme fills the colour
@@ -77,6 +77,20 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
 - The App's `_tick` always reschedules itself, even after an error.
 - Hotkey registration retries (HOTKEY_RETRIES x HOTKEY_RETRY_S, ~30 s) before saying a key is taken: after a
   self-update the old copy still holds every hotkey for a moment (2.0.1 came up with NO working hotkeys).
+
+## Watches run on their own (2.1.0, Dan's choice)
+- Watches (= triggers) have their own engine (`gui.WatchEngine`): a FlaskReader on `core.watch_only_cfg(cfg)`
+  (flasks switched off) + a FlaskController with every slot "off" and the switched-on triggers. Started/stopped
+  from the Watches page (green Start / red Stop + status line) or `hotkey_watches` (default NONE - Dan: give new
+  things no hotkey by default, he sets one if he wants). Each watch card has a quick "on" box (= `enabled`).
+- The flask engine (Start / F7) no longer runs watches (it's started with triggers=[]); Flask Start needs a
+  flask set up. Flask Test mode still shows watch readings ("would press").
+- What holds them is Dan's choice (Settings page -> Watches): `watch_follow_pause` (F8, and the program looking
+  dimmed) and `watch_follow_town` (town mode), both default on; `triggers_need_belt` still applies. Implemented
+  as `FlaskController(external_hold=...)` -> `App._watch_hold()`; F8 also pauses running watches when the
+  flasks aren't running (`app.paused_all`).
+- Any change while they run (edit, calibrate, on/off, profile, window, settings) restarts them (`_restart_watches`).
+- The Settings page scrolls (ScrollBody with max_h=0 = fill mode).
 
 ## Profiles (1.10.0, Dan picked "option C")
 - Each profile = a complete setup: window_title/size/origin, bar_rgb, slots (boxes, roles, delays, globe links,

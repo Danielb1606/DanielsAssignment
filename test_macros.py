@@ -430,6 +430,42 @@ check(abs(waits - 500) < 2, f"merged scroll notches keep the total time ({waits}
 # ids never repeat between sessions
 check(mc.new_id() > 1_600_000_000_000, "ids are based on the full time (no repeats every 16 minutes)")
 
+# ---------------------------------------------------------------- 2.1.0 watches run on their own
+import daniels_assignment as core2
+clock_ = [0.0]
+pressed_ = []
+hold_ = [""]
+trig_ = {"id": 1, "name": "Life", "key": "q", "fire_below": 20, "rearm_above": 50, "repeat": True,
+         "repeat_min_ms": 200, "repeat_max_ms": 200, "enabled": True}
+val_ = [100.0]
+blank_ = {sl: core2.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False) for sl in range(1, 6)}
+wc = core2.FlaskController(lambda: dict(blank_), lambda s: False, clock=lambda: clock_[0], sleep=lambda t: None,
+                           log=lambda m: None, settings=core2.get_settings({}), triggers=[trig_],
+                           read_triggers=lambda: {1: val_[0]}, press_key=lambda k: pressed_.append(k) or True,
+                           kinds={sl: "off" for sl in range(1, 6)}, external_hold=lambda: hold_[0])
+def step_(secs):
+    end = clock_[0] + secs
+    while clock_[0] < end:
+        wc.poll(); wc._fire_due(); clock_[0] += 0.05
+step_(1)
+check(not pressed_, "watch: colour showing -> nothing pressed")
+val_[0] = 10; step_(1.2)
+n_ = len(pressed_)
+check(n_ >= 3 and set(pressed_) == {"q"}, f"watch on its own (no flasks): gone -> presses Q repeatedly ({n_})")
+hold_[0] = "paused (F8)"; before_ = len(pressed_); step_(1)
+check(len(pressed_) == before_ and wc.hold_reason == "paused (F8)", "watch held by F8 pause / town mode (Dan's choice)")
+hold_[0] = ""; step_(0.6)
+check(len(pressed_) > before_, "watch presses again when the hold ends")
+val_[0] = 80; before_ = len(pressed_); step_(1)
+check(len(pressed_) == before_, "watch: colour back -> stops pressing")
+wcfg_ = core2.watch_only_cfg({"slots": [{"slot": 1, "box": [1, 2, 3, 4], "bar_box": [1, 1, 1, 1], "globe": {"box": [1]}}],
+                              "triggers": [trig_]})
+check(wcfg_["slots"][0]["box"] is None and wcfg_["slots"][0]["globe"] is None and wcfg_["triggers"] == [trig_],
+      "watch-only config: flasks switched off, watches kept")
+st_w = core2.get_settings({"settings": {}})
+check(st_w["hotkey_watches"] == "" and st_w["watch_follow_pause"] and st_w["watch_follow_town"],
+      "watches: no hotkey by default; pause + town mode hold them unless Dan turns it off")
+
 print()
 if FAILS:
     print(f"{len(FAILS)} MACRO CHECK(S) FAILED")
