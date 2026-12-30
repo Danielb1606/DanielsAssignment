@@ -97,6 +97,12 @@ It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assig
   so it fills the taskbar slot; larger sizes keep the tile. Dan's rule: the taskbar icon must match the app's
   picture in Dan's Workshop (assets/app_daniels-assignment.png there).
 
+## Card pictures (1.10.2)
+- Idle: cards show what's in each flask box NOW (`grab_slot_pictures`, one small grab of the boxes' area, every
+  ~1.5 s, only while this window is visible). Window not open -> the saved calibration picture, labelled
+  "saved picture". No picture -> a labelled empty tile ("not calibrated" / "outside the window - recalibrate"),
+  never black or an old picture. Running/test: live crops; flasks without one get the labelled tile.
+
 ## Performance
 - Hotkeys use Windows RegisterHotKey (WinHotkeyListener, own message-loop thread) - no global keyboard hook,
   so other keystrokes never pass through the app (the pynput hook could add input lag to the client).

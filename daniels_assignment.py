@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.10.1"
+__version__ = "1.10.2"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -802,6 +802,34 @@ class ScreenGrabber:
         mon = sct.monitors[0]
         img = self.grab(mon["left"], mon["top"], mon["width"], mon["height"])
         return img, (mon["left"], mon["top"])
+
+
+def grab_slot_pictures(grabber: "ScreenGrabber", locator: "WindowLocator", cfg: dict) -> Optional[Dict[int, Optional[np.ndarray]]]:
+    """One small screenshot of what's in each calibrated flask box right now (for the cards while idle).
+    None = the window isn't open. A flask whose box is outside the window gets None."""
+    boxes = {s["slot"]: s["box"] for s in cfg["slots"] if s.get("box")}
+    if not boxes:
+        return {}
+    if cfg.get("window_title"):
+        if not locator.win or not locator.find():
+            return None
+        origin = locator.origin()
+        if origin is None:
+            return None
+    else:
+        origin = tuple(cfg.get("screen_origin") or (0, 0))
+    win = cfg.get("window_size")
+    ok = {k: b for k, b in boxes.items() if not win or _box_fits(b, win)}
+    out: Dict[int, Optional[np.ndarray]] = {k: None for k in boxes}
+    if not ok:
+        return out
+    x0 = min(b[0] for b in ok.values()); y0 = min(b[1] for b in ok.values())
+    x1 = max(b[0] + b[2] for b in ok.values()); y1 = max(b[1] + b[3] for b in ok.values())
+    img = grabber.grab(origin[0] + x0, origin[1] + y0, x1 - x0, y1 - y0)
+    for k, (x, y, w, h) in ok.items():
+        crop = img[y - y0:y - y0 + h, x - x0:x - x0 + w]
+        out[k] = crop.copy() if crop.size else None
+    return out
 
 
 # ================================================================ detection model

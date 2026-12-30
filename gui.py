@@ -395,9 +395,26 @@ class FlaskCard(tk.Frame):
         button(self, "Recalibrate", lambda: on_recal(slot), kind="ghost", font=SMALL, pady=3).pack(pady=8)
         self._photo = None
 
-    def show_image(self, bgr: Optional[np.ndarray]) -> None:
+    def show_image(self, bgr: Optional[np.ndarray], note: str = "no picture") -> None:
         if bgr is None or bgr.size == 0:
-            self.canvas.config(image=self._blank)
+            # an honest empty tile instead of black or an old picture
+            tile = np.full((THUMB_H, THUMB_W, 3), (14, 16, 18), np.uint8)
+            cv2.rectangle(tile, (6, 6), (THUMB_W - 7, THUMB_H - 7), (48, 52, 56), 1)
+            words = note.split()
+            lines, cur = [], ""
+            for w_ in words:
+                if len(cur) + len(w_) + 1 > 12 and cur:
+                    lines.append(cur); cur = w_
+                else:
+                    cur = (cur + " " + w_).strip()
+            lines.append(cur)
+            y0 = THUMB_H // 2 - 9 * (len(lines) - 1)
+            for i, ln in enumerate(lines):
+                (tw, _), _ = cv2.getTextSize(ln, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
+                cv2.putText(tile, ln, ((THUMB_W - tw) // 2, y0 + 18 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
+                            (120, 128, 136), 1, cv2.LINE_AA)
+            self._photo = to_photo(tile, THUMB_W, THUMB_H)
+            self.canvas.config(image=self._photo)
             return
         # centre the flask on a fixed-size tile so every card is the same width
         h, w = bgr.shape[:2]
@@ -2378,19 +2395,45 @@ class App(tk.Tk):
 
     # -- cards ------------------------------------------------------------
     def refresh_cards_idle(self):
+        live = self._live_pictures()
         for s in self.cfg["slots"]:
             card = self.cards[s["slot"]]
             p = core.ref_path(s["slot"])
             if s["box"] and p.exists():
-                card.show_image(cv2.imread(str(p)))
+                if live is not None:
+                    pic = live.get(s["slot"])
+                    card.show_image(pic, "outside the window - recalibrate")
+                else:
+                    card.show_image(cv2.imread(str(p)))
                 m = core.model_for(s)
                 if m.problems:
                     card.set_state("CHECK", ORANGE, m.problems[0][:34] + "…")
+                elif s.get("kind") == "off":
+                    card.set_state("NOT USED", GREY, "ignored", None)
                 else:
-                    card.set_state("CALIBRATED", GREY, f"{core.hue_name(m.hue)} liquid", None)
+                    card.set_state("CALIBRATED", GREY, f"{core.hue_name(m.hue)} liquid" +
+                                   ("" if live is not None else " · saved picture"), None)
             else:
-                card.show_image(None)
+                card.show_image(None, "not calibrated")
                 card.set_state("NOT CALIBRATED", GREY, "use Calibrate", None)
+
+    def _live_pictures(self):
+        """What's in each flask box right now (None = window not open / can't look)."""
+        try:
+            if not hasattr(self, "_idle_grabber"):
+                self._idle_grabber = core.ScreenGrabber()
+            return core.grab_slot_pictures(self._idle_grabber, self._locator(), self.cfg)
+        except Exception:
+            return None
+
+    def _refresh_idle_pictures(self):
+        """While idle: keep the cards showing the real flask belt (every ~1.5 s, only while you can see this window)."""
+        live = self._live_pictures()
+        if live is None:
+            return
+        for s in self.cfg["slots"]:
+            if s["box"] and s["slot"] in live and core.ref_path(s["slot"]).exists():
+                self.cards[s["slot"]].show_image(live[s["slot"]], "outside the window - recalibrate")
 
     def _show_live(self):
         with self.engine.lock:
@@ -2406,6 +2449,9 @@ class App(tk.Tk):
             card = self.cards[slot]
             if slot in crops:
                 card.show_image(crops[slot])
+            else:
+                card.show_image(None, "not calibrated" if not rd.calibrated and not core.slot_cfg(self.cfg, slot).get("box")
+                                else "outside the window - recalibrate")
             run = rd.active if card.kind in core.BAR_KINDS else None
             left = rd.remaining if (card.kind == "utility" and rd.active) else None
             if not rd.calibrated:
@@ -2819,6 +2865,12 @@ class App(tk.Tk):
 
     # -- periodic UI update --------------------------------------------------
     def _tick(self):
+        if self.engine.mode == "idle" and time.time() - getattr(self, "_last_pic", 0) > 1.5 and self._window_visible():
+            self._last_pic = time.time()
+            try:
+                self._refresh_idle_pictures()
+            except Exception:
+                pass
         if self.engine.mode == "idle" and time.time() - getattr(self, "_last_prof_look", 0) > 3:
             self._last_prof_look = time.time()
             try:
