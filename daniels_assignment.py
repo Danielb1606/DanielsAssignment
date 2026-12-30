@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -1995,6 +1995,9 @@ class HotkeyListener:
             self.mods.discard(m)
 
 
+HOTKEY_RETRIES, HOTKEY_RETRY_S = 15, 2.0     # keys taken (e.g. by the old copy during an update): retry ~30 s
+
+
 class WinHotkeyListener:
     """Hotkeys through Windows' own hotkey system (RegisterHotKey). Windows only tells
     us when one of our combinations is pressed, so no other keystroke ever passes
@@ -2011,11 +2014,13 @@ class WinHotkeyListener:
         self.thread_id = 0
         self.thread = None
         self.ids: Dict[int, str] = {}
+        self._tries = 0
         self.update(settings)
 
     def update(self, settings: dict) -> None:
         self.combos = {normalize_hotkey(settings.get(k, "")): k for k in HOTKEY_NAMES}
         self.combos.pop("", None)
+        self._tries = 0
         self._post(self.WM_APP + 1)                   # re-register in the listener's own thread
 
     @property
@@ -2066,7 +2071,13 @@ class WinHotkeyListener:
                 self.ids[i] = name
             else:
                 failed.append(combo)
-        if failed:
+        if failed and self._tries < HOTKEY_RETRIES:
+            # right after an update the old copy may still be closing and holding the keys: try again soon
+            self._tries += 1
+            t = threading.Timer(HOTKEY_RETRY_S, self._post, (self.WM_APP + 1,))
+            t.daemon = True
+            t.start()
+        elif failed:
             self.on_problem("These hotkeys are already used by another program, so they won't work: "
                             + ", ".join(hotkey_label(c) for c in failed) + ". Pick others in Settings.")
 
@@ -2082,7 +2093,7 @@ class WinHotkeyListener:
         while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == self.WM_HOTKEY:
                 name = self.ids.get(int(msg.wParam))
-                if name and not self._paused:
+                if name and (not self._paused or name == "hotkey_panic"):   # stop-all works even when paused
                     self.on_hotkey(name)
             elif msg.message == self.WM_APP + 1:
                 self._register(u32)

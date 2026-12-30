@@ -1139,9 +1139,11 @@ class _RegisteredKeys:
         self.wanted: Dict[str, tuple] = {}
         self.ids: Dict[int, Tuple[str, tuple]] = {}
         self.thread_id = 0
+        self._tries = 0
 
     def set(self, wanted: Dict[str, tuple]) -> None:
         self.wanted = dict(wanted)
+        self._tries = 0
         if self.thread_id:
             import ctypes
             ctypes.windll.user32.PostThreadMessageW(self.thread_id, self.WM_APP + 2, 0, 0)
@@ -1176,9 +1178,20 @@ class _RegisteredKeys:
                 self.ids[hid] = (combo, what)
             else:
                 failed.append(combo)
-        if failed:
+        if failed and self._tries < core.HOTKEY_RETRIES:
+            # right after an update the old copy may still be closing and holding the keys: try again soon
+            self._tries += 1
+            t = threading.Timer(core.HOTKEY_RETRY_S, self._post_register)
+            t.daemon = True
+            t.start()
+        elif failed:
             self.router.log("These macro keys are already used by another program (or another hotkey here), so "
                             "they won't start anything: " + ", ".join(core.hotkey_label(c) for c in failed) + ".")
+
+    def _post_register(self) -> None:
+        if self.thread_id:
+            import ctypes
+            ctypes.windll.user32.PostThreadMessageW(self.thread_id, self.WM_APP + 2, 0, 0)
 
     def _loop(self, ready) -> None:
         import ctypes

@@ -75,6 +75,8 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
   Key capture always un-pauses (dialog closed, page changed, 15 s timeout).
 - `app.reload_cfg()` whenever the config is re-read: the Macros page edits lists inside self.cfg.
 - The App's `_tick` always reschedules itself, even after an error.
+- Hotkey registration retries (HOTKEY_RETRIES x HOTKEY_RETRY_S, ~30 s) before saying a key is taken: after a
+  self-update the old copy still holds every hotkey for a moment (2.0.1 came up with NO working hotkeys).
 
 ## Profiles (1.10.0, Dan picked "option C")
 - Each profile = a complete setup: window_title/size/origin, bar_rgb, slots (boxes, roles, delays, globe links,
