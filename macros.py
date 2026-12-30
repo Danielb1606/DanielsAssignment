@@ -387,9 +387,9 @@ class WinOutput(Output):
         ext = self.EXTENDED if vk in self.EXT_VK else 0
         flags = ext | (self.KEYUP if up else 0)
         if self.method == "scancode" and scan:
-            ki = self._KI(0, scan, self.SCANCODE | flags, 0, 0)
+            ki = self._KI(0, scan, self.SCANCODE | flags, 0, core.OWN_INPUT)
         else:
-            ki = self._KI(vk, scan, flags, 0, 0)
+            ki = self._KI(vk, scan, flags, 0, core.OWN_INPUT)
         inp = self._INPUT(1)
         inp.u.ki = ki
         self._send(inp)
@@ -406,7 +406,7 @@ class WinOutput(Output):
             return
         super().button(name, down)
         d, u, x = self.BTN[name]
-        mi = self._MI(0, 0, x, d if down else u, 0, 0)
+        mi = self._MI(0, 0, x, d if down else u, 0, core.OWN_INPUT)
         inp = self._INPUT(0)
         inp.u.mi = mi
         self._send(inp)
@@ -417,7 +417,7 @@ class WinOutput(Output):
         vx, vy, vw, vh = g(76), g(77), max(1, g(78)), max(1, g(79))    # virtual desktop
         nx = int(round((x - vx) * 65535 / max(1, vw - 1)))
         ny = int(round((y - vy) * 65535 / max(1, vh - 1)))
-        mi = self._MI(nx, ny, 0, self.MOVE | self.ABSOLUTE | self.VIRTUALDESK, 0, 0)
+        mi = self._MI(nx, ny, 0, self.MOVE | self.ABSOLUTE | self.VIRTUALDESK, 0, core.OWN_INPUT)
         inp = self._INPUT(0)
         inp.u.mi = mi
         self._send(inp)
@@ -432,7 +432,7 @@ class WinOutput(Output):
     def scroll(self, amount: int, horizontal: bool) -> None:
         super().scroll(amount, horizontal)
         data = self._ct.c_uint32(int(amount) * 120 & 0xFFFFFFFF).value
-        mi = self._MI(0, 0, data, self.HWHEEL if horizontal else self.WHEEL, 0, 0)
+        mi = self._MI(0, 0, data, self.HWHEEL if horizontal else self.WHEEL, 0, core.OWN_INPUT)
         inp = self._INPUT(0)
         inp.u.mi = mi
         self._send(inp)
@@ -459,7 +459,7 @@ class WinOutput(Output):
                 self._vk_event(m, True)
             return
         for up in (False, True):                       # no key for it on this layout: Unicode
-            ki = self._KI(0, ord(ch), self.UNICODE | (self.KEYUP if up else 0), 0, 0)
+            ki = self._KI(0, ord(ch), self.UNICODE | (self.KEYUP if up else 0), 0, core.OWN_INPUT)
             inp = self._INPUT(1)
             inp.u.ki = ki
             self._send(inp)
@@ -1214,8 +1214,8 @@ class _RegisteredKeys:
 
 class InputHook:
     """Low-level keyboard + mouse hook (Windows). Used for mouse-button hotkeys, hotkeys the game
-    should still receive, and the recorder. Our own SendInput events are marked 'injected' by
-    Windows and ignored, so macros never start themselves."""
+    should still receive, and the recorder. Our own SendInput events carry the OWN_INPUT tag and are
+    ignored, so macros never start themselves; input from other programs counts like yours."""
 
     WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
     LLKHF_INJECTED, LLMHF_INJECTED = 0x10, 0x01
@@ -1276,7 +1276,7 @@ class InputHook:
             if code == 0:
                 try:
                     k = ctypes.cast(lparam, ctypes.POINTER(KBD)).contents
-                    if not k.flags & self.LLKHF_INJECTED and self._key(int(k.vkCode), self.WM.get(int(wparam), ("", None))[1]):
+                    if int(k.dwExtraInfo or 0) != core.OWN_INPUT and self._key(int(k.vkCode), self.WM.get(int(wparam), ("", None))[1]):
                         return 1
                 except Exception:
                     pass
@@ -1286,7 +1286,7 @@ class InputHook:
             if code == 0:
                 try:
                     m = ctypes.cast(lparam, ctypes.POINTER(MS)).contents
-                    if not m.flags & self.LLMHF_INJECTED and self._mouse(int(wparam), m.pt.x, m.pt.y, int(m.mouseData)):
+                    if int(m.dwExtraInfo or 0) != core.OWN_INPUT and self._mouse(int(wparam), m.pt.x, m.pt.y, int(m.mouseData)):
                         return 1
                 except Exception:
                     pass

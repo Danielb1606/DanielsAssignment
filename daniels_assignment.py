@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -2102,6 +2102,12 @@ def make_hotkey_listener(settings: dict, on_hotkey: Callable[[str], None],
     return h
 
 
+# Every key / click this app sends carries this tag (SendInput's dwExtraInfo), so the input hook can ignore
+# exactly OUR input. Input from other programs (Steam Input, controller mappers, remote desktop, testing tools)
+# is not ignored any more - it's treated like your own keyboard and mouse.
+OWN_INPUT = 0x44414E31        # "DAN1"
+
+
 class KeySender:
     """Presses a flask key like a real keyboard would.
 
@@ -2163,9 +2169,9 @@ class KeySender:
         vk, scan = self._codes[slot]
         KEYUP, SCANCODE = 0x0002, 0x0008
         if self.method == "scancode":
-            ki = self._KEYBDINPUT(0, scan, SCANCODE | (KEYUP if up else 0), 0, 0)
+            ki = self._KEYBDINPUT(0, scan, SCANCODE | (KEYUP if up else 0), 0, OWN_INPUT)
         else:
-            ki = self._KEYBDINPUT(vk, scan, KEYUP if up else 0, 0, 0)
+            ki = self._KEYBDINPUT(vk, scan, KEYUP if up else 0, 0, OWN_INPUT)
         inp = self._INPUT(1)                                   # INPUT_KEYBOARD
         inp.u.ki = ki
         return self._user32.SendInput(1, self._ct.byref(inp), self._ct.sizeof(self._INPUT))
@@ -2185,9 +2191,9 @@ class KeySender:
         KEYUP, SCANCODE, EXTENDED = 0x0002, 0x0008, 0x0001
         ext = EXTENDED if vk in (33, 34, 35, 36, 37, 38, 39, 40, 45, 46) else 0
         if self.method == "scancode":
-            ki = self._KEYBDINPUT(0, scan, SCANCODE | ext | (KEYUP if up else 0), 0, 0)
+            ki = self._KEYBDINPUT(0, scan, SCANCODE | ext | (KEYUP if up else 0), 0, OWN_INPUT)
         else:
-            ki = self._KEYBDINPUT(vk, scan, ext | (KEYUP if up else 0), 0, 0)
+            ki = self._KEYBDINPUT(vk, scan, ext | (KEYUP if up else 0), 0, OWN_INPUT)
         inp = self._INPUT(1)
         inp.u.ki = ki
         self._user32.SendInput(1, self._ct.byref(inp), self._ct.sizeof(self._INPUT))

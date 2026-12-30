@@ -462,6 +462,7 @@ class FlaskSettingsDialog(tk.Toplevel):
         self.saved = ""
         self.title(f"{core.APP} | Flask {slot}")
         self.transient(parent)
+        self.after_idle(lambda: center_over(self, parent.winfo_toplevel()))
         self.resizable(False, False)
         st = core.get_settings(cfg)
         kind = self.sc["kind"]
@@ -1126,6 +1127,7 @@ class TriggerEditDialog(tk.Toplevel):
         super().__init__(parent, bg=BG)
         self.title(f"{core.APP} | Trigger")
         self.transient(parent)
+        self.after_idle(lambda: center_over(self, parent.winfo_toplevel()))
         self.grab_set()
         self.resizable(False, False)
         self.t = dict(trig)
@@ -1558,6 +1560,20 @@ def show_report(parent) -> None:
 
 
 # ================================================================ settings dialog
+def center_over(win, parent) -> None:
+    """Put a dialog in the middle of the app window (Windows otherwise opens it at the screen's corner)."""
+    try:
+        win.update_idletasks()
+        pw, ph = parent.winfo_width(), parent.winfo_height()
+        px, py = parent.winfo_rootx(), parent.winfo_rooty()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        x = max(0, px + (pw - w) // 2)
+        y = max(0, min(py + (ph - h) // 3, win.winfo_screenheight() - h - 60))
+        win.geometry(f"+{x}+{y}")
+    except tk.TclError:
+        pass
+
+
 def ask_text(parent, prompt: str, initial: str = "") -> Optional[str]:
     """A small themed 'type a name' box (the system one ignores the theme). None = cancelled."""
     d = tk.Toplevel(parent, bg=BG)
@@ -1642,6 +1658,7 @@ class SettingsDialog(tk.Toplevel):
         super().__init__(parent, bg=BG)
         self.title(f"{core.APP} | Settings")
         self.transient(parent)
+        self.after_idle(lambda: center_over(self, parent.winfo_toplevel()))
         self.grab_set()
         self.resizable(False, False)
         self.cfg = cfg
@@ -1877,6 +1894,7 @@ class AdvancedDialog(tk.Toplevel):
         super().__init__(parent, bg=BG)
         self.title(f"{core.APP} | Advanced settings")
         self.transient(parent)
+        self.after_idle(lambda: center_over(self, parent.winfo_toplevel()))
         self.resizable(False, False)
         self.cfg, self.saved = cfg, False
         st = core.get_settings(cfg)
@@ -2381,16 +2399,19 @@ class App(tk.Tk):
                 time.sleep(0.5)
                 img, _o = core.ScreenGrabber().grab_window_or_screen(loc)
                 return img
-            time.sleep(0.4)
+            self.withdraw()                         # this app must not cover what you want to pick
+            self.update()
+            time.sleep(0.45)
             g = core.ScreenGrabber()
             if sys.platform == "win32":
                 import ctypes
                 u = ctypes.windll.user32
-                vx, vy, vw, vh = u.GetSystemMetrics(76), u.GetSystemMetrics(77), u.GetSystemMetrics(78), u.GetSystemMetrics(79)
-                if vx or vy:
-                    self.write_log("Note: with monitors left of / above the main one, 'whole screen' positions start "
-                                   "at the main monitor.")
-                return g.grab(0, 0, vw, vh)
+                # the MAIN monitor only (screen positions start at its top-left): two monitors side by
+                # side made the picture so small that exact pixels couldn't be picked
+                if u.GetSystemMetrics(80) > 1:           # SM_CMONITORS
+                    self.write_log("Picking from your main monitor (screen positions are measured from its "
+                                   "top-left corner).")
+                return g.grab(0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))
             img, _o = g.grab_window_or_screen(core.WindowLocator(""))
             return img
         except SystemExit as e:
@@ -2401,6 +2422,7 @@ class App(tk.Tk):
             return None
         finally:
             self.deiconify()
+            self.lift()
 
     def restart_ui(self) -> None:
         """Redraw the whole window (after a theme change)."""

@@ -43,7 +43,14 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
 - **All output = SendInput hardware scan codes** (Dan: other input types didn't press in the window).
   Mouse via SendInput ABSOLUTE|VIRTUALDESK. Held keys/buttons are released when a macro stops.
 - Hotkeys: RegisterHotKey when the macro blocks the key (the game doesn't get it); low-level hook only for
-  pass-through keys and mouse buttons (Mouse 3/4/5), installed only while needed. Injected events ignored.
+  pass-through keys and mouse buttons (Mouse 3/4/5), installed only while needed.
+- Own input tag (2.0.1): every SendInput from this app (flask KeySender + macros WinOutput) carries
+  dwExtraInfo = core.OWN_INPUT; the hook ignores exactly those. Input from OTHER programs (Steam Input,
+  controller mappers, remote desktop, Claude's computer use) counts like Dan's own keyboard/mouse - that's how
+  Claude tested the recorder and mouse hotkeys on Dan's PC. Never go back to ignoring all "injected" input.
+- Screen picks for "whole screen" use the MAIN monitor only (Dan has an ultrawide + a second monitor; the
+  whole virtual desktop made the picture too small to pick pixels) and hide this app first. The picker window
+  is as big as the screen allows. Dialogs open centred over the app (`center_over`).
 - Safety: hotkey_panic stops every macro and releases everything. Macros do NOT follow F8/window-in-front/
   town mode; per-macro "only when the game window is in front" (default off). Macros ON/OFF switch.
 - Recorder (hotkey_record or ● Record): keys, clicks, scroll on; mouse path off by default (Settings).

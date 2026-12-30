@@ -84,7 +84,8 @@ class ScreenPick(tk.Toplevel):
         self.stage = "box" if mode in ("box", "box_colours") and not (mode == "box_colours" and self.box) else (
             "colours" if mode == "box_colours" else "point")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        self.max_w, self.max_h = min(1300, sw - 100), min(680, sh - 260)
+        self.max_w, self.max_h = sw - 80, sh - 230        # as big as the screen allows: exact pixels
+        self.geometry("+20+10")
         self.head = label(self, "", fg=G.GOLD, font=G.H_FONT)
         self.head.pack(anchor="w", padx=16, pady=(12, 0))
         self.instr = label(self, "", font=(G.FONT_FAMILY, 11), justify="left", wraplength=900)
@@ -553,6 +554,7 @@ class StepDialog(tk.Toplevel):
         self.saved = False
         self.title(f"{core.APP} | {mc.STEP_KINDS[step['type']]}")
         self.transient(parent)
+        self.after_idle(lambda: G.center_over(self, parent.winfo_toplevel()))
         self.grab_set()
         t = step["type"]
         top = tk.Frame(self, bg=G.BG)
@@ -1279,6 +1281,8 @@ class MacrosPage(tk.Frame):
     def live_update(self):
         """Called from the app's tick: running dots / highlighted step."""
         mgr = self.app.macro_mgr
+        for mid in [k for k in self.running_step if k not in mgr.runs]:   # finished: no highlighted step
+            del self.running_step[mid]
         sig = (tuple(sorted(mgr.runs)), tuple(sorted(self.running_step.items())))
         if sig != getattr(self, "_last_sig", None):
             self._last_sig = sig
