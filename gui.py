@@ -2346,6 +2346,7 @@ class App(tk.Tk):
             steps = mc.events_to_steps(events, origin=origin, keys=st["record_keys"], clicks=st["record_clicks"],
                                        scroll=st["record_scroll"], moves=st["record_moves"])
             self.recorder = None
+            self.macros_page.live_update()             # the button goes back to "● Record"
             if not steps:
                 self.write_log("Recording stopped - nothing was recorded.")
                 return
