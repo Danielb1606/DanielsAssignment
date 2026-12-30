@@ -1996,6 +1996,22 @@ class App(tk.Tk):
         self.guide_hint.pack(fill="x", padx=16, pady=(0, 10))
         self.guide.pack(fill="x", padx=22, pady=(6, 0))
 
+        # profile picker: one complete setup per game window / character
+        pbox = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        pbox.pack(fill="x", padx=22, pady=(8, 0))
+        tk.Label(pbox, text="Profile", bg=PANEL, fg=GOLD, font=H_FONT).pack(side="left", padx=(14, 10), pady=8)
+        self.prof_var = tk.StringVar()
+        self.prof_combo = ttk.Combobox(pbox, textvariable=self.prof_var, width=34, state="readonly",
+                                       style="Dark.TCombobox", font=FONT)
+        self.prof_combo.pack(side="left", pady=8)
+        self.prof_combo.bind("<<ComboboxSelected>>", lambda _: self._choose_profile())
+        self.prof_menu_btn = button(pbox, "⋯", self._profile_menu, font=H_FONT, padx=10, pady=3)
+        self.prof_menu_btn.pack(side="left", padx=6)
+        self.prof_status = tk.Label(pbox, text="", bg=PANEL, fg=MUTED, font=FONT)
+        self.prof_status.pack(side="left", padx=8)
+        self._fill_profiles()
+        self._open_pids = None              # profiles whose window was open at the last look
+
         # window picker
         wbox = tk.Frame(self, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         wbox.pack(fill="x", padx=22, pady=8)
@@ -2063,6 +2079,13 @@ class App(tk.Tk):
         self.log.tag_config("err", foreground=RED)
         self._update_buttons()
         self.write_log(f"{core.APP} ready. Calibrate your flasks, check them in Test mode, then press Start.")
+        note = self.cfg.pop("migration_note", None)
+        if note:
+            core.save_config(self.cfg)
+            self.write_log("Profiles: " + note)
+            self.after(600, lambda: messagebox.showinfo(core.APP, "New: profiles - one setup per game window.\n\n"
+                                                         + note + "\n\nSwitch with the Profile list at the top."))
+        self.write_log(f"Profile: “{core.profile_name(self.cfg)}”.")
 
     # -- helpers -----------------------------------------------------------
     def write_log(self, msg: str) -> None:
@@ -2075,6 +2098,107 @@ class App(tk.Tk):
             self.log.delete("1.0", f"{lines - 400}.0")
         self.log.see("end")
         self.log.config(state="disabled")
+
+    # -- profiles --------------------------------------------------------------
+    def _fill_profiles(self):
+        names = [p["name"] for p in self.cfg["profiles"]]
+        self.prof_combo["values"] = names
+        self.prof_var.set(core.profile_name(self.cfg))
+        title = self.cfg.get("window_title") or "no window picked yet"
+        self.prof_status.config(text=f"for: {title}")
+
+    def _load_profile_ui(self, why: str = ""):
+        """Show the active profile everywhere (after switching / adding / deleting)."""
+        self.win_var.set(self.cfg.get("window_title", ""))
+        self._fill_profiles()
+        self._build_cards()
+        self._rebuild_triggers()
+        self._resized = False
+        self.refresh_cards_idle()
+        self._update_window_status()
+        self._update_buttons()
+        if why:
+            self.write_log(why)
+
+    def _switch_to(self, pid: str, why: str = ""):
+        if pid == self.cfg.get("active_profile"):
+            return
+        self.cfg = core.switch_profile(self.cfg, pid)
+        self._load_profile_ui(why or f"Profile: “{core.profile_name(self.cfg)}”.")
+
+    def _choose_profile(self):
+        name = self.prof_var.get()
+        pid = next((p["id"] for p in self.cfg["profiles"] if p["name"] == name), None)
+        if self.engine.mode != "idle":
+            messagebox.showinfo(core.APP, "Stop first, then switch profile.")
+            self._fill_profiles()
+            return
+        if pid:
+            self._switch_to(pid)
+
+    def _profile_menu(self):
+        m = tk.Menu(self, tearoff=0, bg=PANEL, fg=TEXT, activebackground=PANEL_2, activeforeground=TEXT, font=FONT)
+        idle = "normal" if self.engine.mode == "idle" else "disabled"
+        m.add_command(label="New profile (empty)…", command=lambda: self._new_profile(False), state=idle)
+        m.add_command(label="New profile - copy of this one…", command=lambda: self._new_profile(True), state=idle)
+        m.add_separator()
+        m.add_command(label="Rename this profile…", command=self._rename_profile)
+        m.add_command(label="Delete this profile…", command=self._delete_profile,
+                      state=idle if len(self.cfg["profiles"]) > 1 else "disabled")
+        b = self.prof_menu_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def _ask_name(self, title: str, initial: str = "") -> Optional[str]:
+        from tkinter import simpledialog
+        name = simpledialog.askstring(core.APP, title, initialvalue=initial, parent=self)
+        if name is None or not name.strip():
+            return None
+        if any(p["name"].lower() == name.strip().lower() for p in self.cfg["profiles"]):
+            messagebox.showinfo(core.APP, "There's already a profile with that name.")
+            return None
+        return name.strip()
+
+    def _new_profile(self, copy: bool):
+        name = self._ask_name("Name for the new profile (e.g. “PoE2” or “Hierophant”):")
+        if not name:
+            return
+        self.cfg = core.add_profile(self.cfg, name, copy_current=copy)
+        self._load_profile_ui(f"New profile “{name}”" + (" - a copy, ready to use." if copy else
+                              " - pick its program window, then calibrate."))
+
+    def _rename_profile(self):
+        old = core.profile_name(self.cfg)
+        name = self._ask_name("New name for this profile:", old)
+        if name:
+            self.cfg = core.rename_profile(self.cfg, self.cfg["active_profile"], name)
+            self._fill_profiles()
+            self.write_log(f"Profile “{old}” renamed to “{name}”.")
+
+    def _delete_profile(self):
+        name = core.profile_name(self.cfg)
+        if not messagebox.askyesno(core.APP, f"Delete the profile “{name}”?\n\nIts calibrations, triggers and "
+                                   "globe links are removed for good. Your other profiles aren't touched."):
+            return
+        self.cfg = core.delete_profile(self.cfg, self.cfg["active_profile"])
+        self._load_profile_ui(f"Profile “{name}” deleted. Now using “{core.profile_name(self.cfg)}”.")
+
+    def _auto_profile(self, force: bool = False) -> None:
+        """Switch to the profile whose window is open - when a game window opens or closes (or force=True at
+        Start/Test). A profile you picked yourself is kept while its own window is open."""
+        if self.engine.mode != "idle" or len(self.cfg["profiles"]) < 2:
+            return
+        titles = core.WindowLocator("").list_titles()
+        mine = core.profile_titles()
+        open_now = frozenset(pid for pid, t in mine.items()
+                             if t and any(t.lower() in o.lower() for o in titles))
+        changed = open_now != self._open_pids
+        self._open_pids = open_now
+        if not (changed or force):
+            return
+        pid = core.pick_profile(self.cfg, titles)
+        if pid and pid != self.cfg["active_profile"]:
+            self._switch_to(pid, f"Profile “{core.profile_name(self.cfg, pid)}” - its window "
+                                 f"(“{mine[pid]}”) is open.")
 
     def _locator(self) -> core.WindowLocator:
         return core.WindowLocator(self.cfg.get("window_title", ""), self.cfg.get("screen_origin", (0, 0)))
@@ -2090,6 +2214,7 @@ class App(tk.Tk):
             self.cfg["window_title"] = title
             core.save_config(self.cfg)
             self.write_log(f"Program window set to “{title}”." if title else "Program window cleared.")
+            self._fill_profiles()
         self._update_window_status()
         self._update_buttons()
 
@@ -2316,6 +2441,10 @@ class App(tk.Tk):
             self.lift()
             self.focus_force()
 
+    def _note_window_size(self, img):
+        if not self.cfg.get("window_size") and self.cfg.get("window_title") and self._locator().win:
+            self.cfg["window_size"] = [img.shape[1], img.shape[0]]
+
     def calibrate(self, slots: List[int]):
         if self.engine.mode != "idle":
             return
@@ -2413,6 +2542,7 @@ class App(tk.Tk):
         img = self._capture()
         if img is None:
             return
+        self._note_window_size(img)
         pseudo = {"name": f"Flask {slot} globe", "box": g.get("box"), "similarity": g.get("similarity", core.DEFAULT_SIMILARITY),
                   "pick_mode": g.get("pick_mode", "shape")}
         dlg = TriggerCalibDialog(self, img, pseudo, edits_key=f"globe{slot}")
@@ -2475,6 +2605,7 @@ class App(tk.Tk):
             self.write_log("Test mode stopped.")
             self.refresh_cards_idle()
         elif self.engine.mode == "idle":
+            self._auto_profile(force=True)
             self.engine.start("test")
             if self.engine.error:
                 messagebox.showerror(core.APP, self.engine.error)
@@ -2487,6 +2618,10 @@ class App(tk.Tk):
             self.engine.stop()
             self.refresh_cards_idle()
         elif self.engine.mode == "idle":
+            self._auto_profile(force=True)
+            if not self.can_start():
+                self._update_buttons()
+                return
             self.engine.start("run")
             if self.engine.error:
                 messagebox.showerror(core.APP, self.engine.error)
@@ -2607,6 +2742,7 @@ class App(tk.Tk):
         img = self._capture()
         if img is None:
             return
+        self._note_window_size(img)
         dlg = TriggerCalibDialog(self, img, t, edits_key=f"trigger{tid}")
         self.wait_window(dlg)
         if not dlg.result:
@@ -2681,6 +2817,12 @@ class App(tk.Tk):
 
     # -- periodic UI update --------------------------------------------------
     def _tick(self):
+        if self.engine.mode == "idle" and time.time() - getattr(self, "_last_prof_look", 0) > 3:
+            self._last_prof_look = time.time()
+            try:
+                self._auto_profile()
+            except Exception:
+                pass
         while not self.log_q.empty():
             msg = self.log_q.get_nowait()
             if msg == "__STOP__":

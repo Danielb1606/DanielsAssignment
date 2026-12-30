@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "1.9.11"
+__version__ = "1.10.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -345,11 +345,11 @@ def new_trigger(cfg: dict) -> dict:
 
 
 def trigger_ref_path(tid: int) -> Path:
-    return DATA_DIR / f"trigger{tid}_reference.png"
+    return profile_dir() / f"trigger{tid}_reference.png"
 
 
 def globe_ref_path(slot: int) -> Path:
-    return DATA_DIR / f"globe{slot}_reference.png"
+    return profile_dir() / f"globe{slot}_reference.png"
 
 
 # ---------------------------------------------------------------- hand fixes to a selection
@@ -359,7 +359,7 @@ EDIT_ADD, EDIT_REMOVE = 1, 2
 
 def edits_path(key: str) -> Path:
     """key: 'slot3', 'trigger2', 'globe1'."""
-    return DATA_DIR / f"{key}_edits.png"
+    return profile_dir() / f"{key}_edits.png"
 
 
 def load_edits(key: str, shape: Tuple[int, int]) -> Optional[np.ndarray]:
@@ -380,7 +380,7 @@ def save_edits(key: str, edits: Optional[np.ndarray]) -> None:
         except OSError:
             pass
         return
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    profile_dir().mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(p), edits.astype(np.uint8))
 
 
@@ -408,15 +408,231 @@ def validate_trigger(t: dict) -> List[str]:
     return errs
 
 
-def load_config() -> dict:
+# ---------------------------------------------------------------- profiles
+# Each profile = one complete setup (window, flasks, triggers, globe links, roles, delays) in
+# daniels_assignment_data/profiles/<id>/ (profile.json + its pictures). Shared in config.json:
+# settings (hotkeys, timing, Advanced), the profile list, the active one, and the last one used per window.
+PROFILE_KEYS = ("window_title", "window_size", "screen_origin", "bar_rgb", "slots", "triggers")
+PROFILES_DIR = DATA_DIR / "profiles"
+_ACTIVE = {"dir": None}
+
+
+def profile_dir() -> Path:
+    if _ACTIVE["dir"] is None:                    # first use before load_config(): the active profile's folder
+        _ACTIVE["dir"] = _pdir(_read_shared()["active_profile"])
+    return _ACTIVE["dir"]
+
+
+def _pdir(pid: str) -> Path:
+    return PROFILES_DIR / pid
+
+
+def _profile_part(cfg: dict) -> dict:
+    d = default_config()
+    return {k: cfg.get(k, d.get(k)) for k in PROFILE_KEYS if k in cfg or k in d}
+
+
+def _box_fits(b, win) -> bool:
+    return bool(b) and b[0] >= 0 and b[1] >= 0 and b[0] + b[2] <= win[0] and b[1] + b[3] <= win[1]
+
+
+def _migrate(old: dict) -> dict:
+    """Old single-setup config -> profiles. Everything goes to profile 1 (named after its window); items whose
+    box doesn't fit that window (calibrated in another, bigger window) move to profile 2 with their pictures."""
+    import shutil
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    p1 = _profile_part(old)
+    title = (old.get("window_title") or "").strip()
+    win = tuple(old["window_size"]) if old.get("window_size") else None
+    p2 = None
+    moves1, moves2 = [], []          # (file name) per profile
+    pics = {f.name for f in DATA_DIR.glob("*.png")}
+
+    def files(prefix):
+        return [n for n in pics if n.startswith(prefix + "_")]
+
+    if win:
+        p2 = default_config(); p2["window_title"] = ""; p2["window_size"] = None
+        for sl in p1["slots"]:
+            k = sl["slot"]; sl2 = slot_cfg(p2, k)
+            if sl.get("box") and not _box_fits(sl["box"], win):
+                sl2.clear(); sl2.update(json.loads(json.dumps(sl)))
+                sl.update(box=None, bar_box=None); sl.pop("globe", None)
+                moves2 += files(f"slot{k}") + files(f"globe{k}")
+            elif sl.get("globe") and sl["globe"].get("box") and not _box_fits(sl["globe"]["box"], win):
+                sl2["globe"] = sl.pop("globe"); sl2["key"] = sl.get("key", sl2["key"]); sl2["kind"] = sl.get("kind", sl2["kind"])
+                moves2 += files(f"globe{k}")
+        keep, away = [], []
+        for t in p1.get("triggers", []):
+            (keep if not t.get("box") or _box_fits(t["box"], win) else away).append(t)
+        p1["triggers"] = keep; p2["triggers"] = away
+        for t in away:
+            moves2 += files(f"trigger{t['id']}")
+        has2 = away or any(sl.get("box") or sl.get("globe") for sl in p2["slots"])
+        if not has2:
+            p2 = None; moves2 = []
+    moves1 = [n for n in pics if n not in moves2]
+    meta = [{"id": "p1", "name": title or "My setup"}]
+    for pid, part, names in (("p1", p1, moves1), ("p2", p2, moves2)):
+        if part is None:
+            continue
+        d = _pdir(pid); d.mkdir(parents=True, exist_ok=True)
+        for n in names:
+            shutil.copy2(DATA_DIR / n, d / n)
+        (d / "profile.json").write_text(json.dumps(part, indent=2))
+    if p2 is not None:
+        meta.append({"id": "p2", "name": "Other window (bigger)"})
+    backup = DATA_DIR / "before_profiles"
+    backup.mkdir(exist_ok=True)
+    for n in pics:
+        try:
+            shutil.move(str(DATA_DIR / n), str(backup / n))
+        except OSError:
+            pass
+    shared = {k: v for k, v in old.items() if k not in PROFILE_KEYS}
+    shared.update(profiles=meta, active_profile="p1", last_for_window={title: "p1"} if title else {})
+    if p2 is not None:
+        shared["migration_note"] = ("Your setup was split: things calibrated in a bigger window than "
+                                    f"{win[0]}x{win[1]} moved to the profile 'Other window (bigger)'. "
+                                    "Pick that window for it and it's ready.")
+    return shared
+
+
+def _read_shared() -> dict:
     if CONFIG_PATH.exists():
-        return json.loads(CONFIG_PATH.read_text())
-    return default_config()
+        shared = json.loads(CONFIG_PATH.read_text())
+    else:
+        shared = {}
+    if "profiles" not in shared:
+        if any(k in shared for k in PROFILE_KEYS):
+            shared = _migrate(shared)
+        else:
+            shared.update(profiles=[{"id": "p1", "name": "My setup"}], active_profile="p1", last_for_window={})
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(json.dumps(shared, indent=2))
+    if not any(p["id"] == shared.get("active_profile") for p in shared["profiles"]):
+        shared["active_profile"] = shared["profiles"][0]["id"]
+    return shared
+
+
+def load_config() -> dict:
+    shared = _read_shared()
+    pid = shared["active_profile"]
+    _ACTIVE["dir"] = _pdir(pid)
+    pf = _pdir(pid) / "profile.json"
+    prof = json.loads(pf.read_text()) if pf.exists() else _profile_part(default_config())
+    cfg = dict(shared)
+    for k, v in _profile_part(default_config()).items():
+        cfg[k] = prof.get(k, v)
+    return cfg
 
 
 def save_config(cfg: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
+    if "profiles" not in cfg:                     # a bare config (old callers / tests): becomes the active profile
+        shared = _read_shared()
+        cfg = {**shared, **{k: v for k, v in cfg.items() if k not in PROFILE_KEYS}, **_profile_part(cfg)}
+    pid = cfg["active_profile"]
+    d = _pdir(pid); d.mkdir(parents=True, exist_ok=True)
+    _ACTIVE["dir"] = d
+    (d / "profile.json").write_text(json.dumps(_profile_part(cfg), indent=2))
+    title = (cfg.get("window_title") or "").strip()
+    if title:
+        cfg.setdefault("last_for_window", {})[title] = pid
+    CONFIG_PATH.write_text(json.dumps({k: v for k, v in cfg.items() if k not in PROFILE_KEYS}, indent=2))
+
+
+def profile_name(cfg: dict, pid: Optional[str] = None) -> str:
+    pid = pid or cfg.get("active_profile")
+    return next((p["name"] for p in cfg.get("profiles", []) if p["id"] == pid), "?")
+
+
+def switch_profile(cfg: dict, pid: str) -> dict:
+    """Save the current profile, make `pid` active, and return the new combined config."""
+    save_config(cfg)
+    shared = _read_shared()
+    shared["active_profile"] = pid
+    CONFIG_PATH.write_text(json.dumps(shared, indent=2))
+    return load_config()
+
+
+def add_profile(cfg: dict, name: str, copy_current: bool = False) -> dict:
+    import shutil
+    save_config(cfg)
+    shared = _read_shared()
+    n = 1
+    while any(p["id"] == f"p{n}" for p in shared["profiles"]) or _pdir(f"p{n}").exists():
+        n += 1
+    pid = f"p{n}"
+    d = _pdir(pid)
+    if copy_current:
+        shutil.copytree(_pdir(shared["active_profile"]), d)
+    else:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "profile.json").write_text(json.dumps(_profile_part(default_config()), indent=2))
+    shared["profiles"].append({"id": pid, "name": name.strip() or f"Profile {n}"})
+    shared["active_profile"] = pid
+    CONFIG_PATH.write_text(json.dumps(shared, indent=2))
+    return load_config()
+
+
+def rename_profile(cfg: dict, pid: str, name: str) -> dict:
+    for p in cfg["profiles"]:
+        if p["id"] == pid:
+            p["name"] = name.strip() or p["name"]
+    save_config(cfg)
+    return cfg
+
+
+def delete_profile(cfg: dict, pid: str) -> dict:
+    """Removes a profile and its pictures (the app asks first). The last profile can't be deleted."""
+    import shutil
+    if len(cfg["profiles"]) <= 1:
+        return cfg
+    save_config(cfg)
+    shared = _read_shared()
+    shared["profiles"] = [p for p in shared["profiles"] if p["id"] != pid]
+    shared["last_for_window"] = {t: q for t, q in shared.get("last_for_window", {}).items() if q != pid}
+    if shared["active_profile"] == pid:
+        shared["active_profile"] = shared["profiles"][0]["id"]
+    CONFIG_PATH.write_text(json.dumps(shared, indent=2))
+    shutil.rmtree(_pdir(pid), ignore_errors=True)
+    return load_config()
+
+
+def profile_titles() -> Dict[str, str]:
+    """{profile id: its window title} for every profile."""
+    out = {}
+    for p in _read_shared()["profiles"]:
+        f = _pdir(p["id"]) / "profile.json"
+        try:
+            out[p["id"]] = (json.loads(f.read_text()).get("window_title") or "").strip()
+        except (OSError, ValueError):
+            out[p["id"]] = ""
+    return out
+
+
+def pick_profile(cfg: dict, open_titles: List[str]) -> Optional[str]:
+    """Which profile fits the windows that are open now. Exact title beats 'title contains';
+    among profiles for the same window: the active one, else the last one used there."""
+    titles = profile_titles()
+    lowered = [t.lower() for t in open_titles]
+    best, best_score = None, 0
+    for pid, title in titles.items():
+        if not title:
+            continue
+        tl = title.lower()
+        score = 3 if tl in lowered else (1 if any(tl in o for o in lowered) else 0)
+        if not score:
+            continue
+        score = score * 1000 + len(tl)                  # longer (more specific) titles first
+        if pid == cfg.get("active_profile"):
+            score += 2
+        elif cfg.get("last_for_window", {}).get(title) == pid:
+            score += 1
+        if score > best_score:
+            best, best_score = pid, score
+    return best
 
 
 def slot_cfg(cfg: dict, slot: int) -> dict:
@@ -424,7 +640,7 @@ def slot_cfg(cfg: dict, slot: int) -> dict:
 
 
 def ref_path(slot: int) -> Path:
-    return DATA_DIR / f"slot{slot}_reference.png"
+    return profile_dir() / f"slot{slot}_reference.png"
 
 
 def default_bar_box(box: List[int]) -> List[int]:
@@ -480,7 +696,8 @@ class WindowLocator:
             return True
 
         self.user32.EnumWindows(cb, 0)
-        return found[0] if found else None
+        exact = [h for h in found if self._title_of(h).strip().lower() == needle]
+        return (exact or found or [None])[0]
 
     def list_titles(self) -> List[str]:
         """Titles of visible windows, for the picker in the app."""
@@ -1976,8 +2193,10 @@ def write_report(dest_dir: Path, log_text: str, engine_state: dict) -> Path:
             ok, png = cv2.imencode(".png", im)
             if ok:
                 z.writestr(name, png.tobytes())
-        for f in DATA_DIR.glob("*.png"):
-            z.write(f, f"data/{f.name}")
+        for f in DATA_DIR.rglob("*.png"):
+            z.write(f, f"data/{f.relative_to(DATA_DIR).as_posix()}")
+        for f in DATA_DIR.rglob("profile.json"):
+            z.write(f, f"data/{f.relative_to(DATA_DIR).as_posix()}")
     return path
 
 
@@ -2055,7 +2274,7 @@ def calibrate_from_image(img: np.ndarray, cfg: dict, boxes: Dict[int, List[int]]
                          window_size: Optional[Tuple[int, int]] = None) -> List[str]:
     """Save references for the given slots and return the report lines.
     (The interactive calibrate command collects the boxes, then calls this.)"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    profile_dir().mkdir(parents=True, exist_ok=True)
     if window_size:
         cfg["window_size"] = list(window_size)
     for slot, box in boxes.items():
@@ -2141,8 +2360,8 @@ def report(img: np.ndarray, cfg: dict, slots=None) -> List[str]:
               "  Next: run 'test' and use a flask - it should flip to NOT FULL "
               "(and RUNNING for quicksilvers).",
               "  Overall: " + ("everything looks good" if all_ok else "see the warnings above")]
-    cv2.imwrite(str(DATA_DIR / "calibration_preview.png"), preview)
-    lines.append(f"  Preview image saved to {DATA_DIR / 'calibration_preview.png'}")
+    cv2.imwrite(str(profile_dir() / "calibration_preview.png"), preview)
+    lines.append(f"  Preview image saved to {profile_dir() / 'calibration_preview.png'}")
     return lines
 
 

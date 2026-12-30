@@ -783,3 +783,55 @@ try:
 finally:
     da.ref_path = orig_ref
 print("boxes outside the window skipped and named; empty crop doesn't crash - ok")
+
+# ---- profiles: migration of an old single setup, switching, auto-pick by window ----
+import json as _json, pathlib as _pl
+_old = (da.DATA_DIR, da.CONFIG_PATH, da.PROFILES_DIR, dict(da._ACTIVE))
+tmp = _pl.Path(tempfile.mkdtemp())
+da.DATA_DIR, da.CONFIG_PATH, da.PROFILES_DIR = tmp, tmp / "config.json", tmp / "profiles"
+da._ACTIVE["dir"] = None
+try:
+    old_cfg = da.default_config()
+    old_cfg.update(window_title="Path of Exile", window_size=[2560, 1080], settings={"checks_per_second": 7})
+    old_cfg["slots"][0].update(box=[724, 977, 43, 96], kind="off", globe={"box": [153, 1185, 36, 223], "below": 50})
+    old_cfg["slots"][1].update(box=[324, 1320, 45, 108], kind="life")
+    old_cfg["triggers"] = [{"id": 1, "name": "Mana", "box": [2373, 1183, 22, 218]},
+                           {"id": 3, "name": "Fits", "box": [10, 10, 5, 5]}]
+    da.CONFIG_PATH.write_text(_json.dumps(old_cfg))
+    for n in ("slot1_reference.png", "globe1_reference.png", "slot2_reference.png", "trigger1_reference.png", "trigger3_reference.png"):
+        cv2.imwrite(str(tmp / n), np.zeros((4, 4, 3), np.uint8))
+    c = da.load_config()
+    assert [p["name"] for p in c["profiles"]] == ["Path of Exile", "Other window (bigger)"], c["profiles"]
+    assert c["window_title"] == "Path of Exile" and c["settings"]["checks_per_second"] == 7
+    assert c["slots"][0]["box"] and "globe" not in c["slots"][0] and not c["slots"][1]["box"]
+    assert [t["id"] for t in c["triggers"]] == [3]
+    assert sorted(f.name for f in (tmp / "profiles/p1").glob("*.png")) == ["slot1_reference.png", "trigger3_reference.png"]
+    assert sorted(f.name for f in (tmp / "profiles/p2").glob("*.png")) == ["globe1_reference.png", "slot2_reference.png", "trigger1_reference.png"]
+    assert (tmp / "before_profiles/slot1_reference.png").exists() and not (tmp / "slot1_reference.png").exists()
+    assert da.ref_path(1) == tmp / "profiles/p1/slot1_reference.png"
+    # switch to profile 2, give it its window; files and settings follow
+    c = da.switch_profile(c, "p2")
+    assert c["slots"][1]["box"] == [324, 1320, 45, 108] and c["slots"][0]["globe"]["box"] and c["settings"]["checks_per_second"] == 7
+    assert da.trigger_ref_path(1).exists()
+    c["window_title"] = "Path of Exile 2"; da.save_config(c)
+    # auto-pick: exact title wins over 'contains' ("Path of Exile" is inside "Path of Exile 2")
+    assert da.pick_profile(c, ["Path of Exile 2", "Discord"]) == "p2"
+    assert da.pick_profile(c, ["Path of Exile"]) == "p1"
+    assert da.pick_profile(c, ["Notepad"]) is None
+    # two profiles for the same window: the active one, else the last used
+    c = da.add_profile(c, "PoE2 Hierophant", copy_current=True)
+    assert c["active_profile"] == "p3" and c["window_title"] == "Path of Exile 2" and da.trigger_ref_path(1).exists()
+    assert da.pick_profile(c, ["Path of Exile 2"]) == "p3"
+    c = da.switch_profile(c, "p1")
+    assert da.pick_profile(c, ["Path of Exile 2"]) == "p3"            # last used for that window
+    c = da.delete_profile(c, "p3")
+    assert not (tmp / "profiles/p3").exists() and da.pick_profile(c, ["Path of Exile 2"]) == "p2"
+    c = da.add_profile(c, "Blank")
+    assert not c["window_title"] and not any(s["box"] for s in c["slots"]) and not c["triggers"]
+    # shared settings stay shared
+    c["settings"]["checks_per_second"] = 9; da.save_config(c)
+    assert da.switch_profile(c, "p1")["settings"]["checks_per_second"] == 9
+finally:
+    da.DATA_DIR, da.CONFIG_PATH, da.PROFILES_DIR = _old[0], _old[1], _old[2]
+    da._ACTIVE.clear(); da._ACTIVE.update(_old[3])
+print("profiles: old setup split by window size, switching, auto-pick, add/copy/delete, shared settings - ok")

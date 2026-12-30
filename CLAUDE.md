@@ -9,6 +9,22 @@ OpenCV/NumPy, mss, pynput, ctypes SendInput. Packaged as a one-file PyInstaller 
 (`DanielsAssignment.exe`), released by GitHub Actions when `__version__` in daniels_assignment.py changes.
 It lives in Dan's Workshop at `apps\Daniels Assignment\` (data in `daniels_assignment_data\` next to the exe).
 
+## Profiles (1.10.0, Dan picked "option C")
+- Each profile = a complete setup: window_title/size/origin, bar_rgb, slots (boxes, roles, delays, globe links,
+  timer strips) and triggers, in `daniels_assignment_data/profiles/<pN>/profile.json` + its pictures.
+  Shared in config.json: settings (hotkeys, timing, Advanced), compact_pos, tested, `profiles` [{id,name}],
+  `active_profile`, `last_for_window` {title: id}. `load_config()` merges shared + active profile;
+  `save_config()` splits them again. `profile_dir()` = active profile folder (all ref/edits paths use it).
+- Auto-pick (`pick_profile`): exact window title beats "title contains" (PoE1 "Path of Exile" is inside
+  "Path of Exile 2"), then longer title, then the active profile, then the last one used for that window.
+  The app re-picks when a matching window opens/closes (checked every ~3 s while idle) and at Start/Test;
+  a profile picked by hand is kept while its own window is open. WindowLocator.find prefers an exact title.
+- Profile bar at the top: list + ⋯ menu (new empty, new copy, rename, delete - asks first, never the last one).
+- Migration of the old single setup: everything -> p1 (named after its window); items whose box doesn't fit
+  p1's window_size (calibrated in a bigger window) -> p2 "Other window (bigger)" with their pictures; the old
+  flat pictures are kept in `before_profiles/`. A one-time note explains it.
+- Trigger/globe calibration stores the profile's window_size if it has none yet.
+
 ## Behaviour (Dan's requirements)
 - Each slot has a role (click the flask's name on its card): Life / Mana (use when FULL, Instilling Orb style),
   Quicksilver (quicksilvers take turns, one running at a time), Utility (use when FULL and its timer strip
