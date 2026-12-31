@@ -6,6 +6,7 @@ import threading
 import time
 import random
 
+import cv2
 import numpy as np
 
 try:
@@ -465,6 +466,73 @@ check(wcfg_["slots"][0]["box"] is None and wcfg_["slots"][0]["globe"] is None an
 st_w = core2.get_settings({"settings": {}})
 check(st_w["hotkey_watches"] == "" and st_w["watch_follow_pause"] and st_w["watch_follow_town"],
       "watches: no hotkey by default; pause + town mode hold them unless Dan turns it off")
+
+# ---------------------------------------------------------------- 2.2.0 picture anywhere in an area
+rs_ = np.random.RandomState(7)
+icon_ = rs_.randint(0, 255, (24, 30, 3)).astype(np.uint8)          # a detailed little 'icon'
+cv2.circle(icon_, (15, 12), 8, (40, 220, 250), -1)
+bg_ = (rs_.randint(0, 60, (200, 300, 3))).astype(np.uint8)          # dark noisy background
+def place_(img, pic, x, y):
+    out = img.copy(); out[y:y + pic.shape[0], x:x + pic.shape[1]] = pic; return out
+scene_ = place_(bg_, icon_, 170, 90)
+sc_, at_ = mc.find_picture(scene_, icon_)
+check(sc_ > 99 and at_ == (170 + 15, 90 + 12), f"picture: exact copy found wherever it is ({sc_:.0f}% at {at_})")
+near_ = icon_.astype(np.int16) + 25                                 # brighter ...
+near_[3:6, 4:9] = 0                                                 # ... a few changed pixels ...
+near_ += rs_.randint(-12, 12, near_.shape)                          # ... and noise
+near_ = np.clip(near_, 0, 255).astype(np.uint8)
+sc2_, at2_ = mc.find_picture(place_(bg_, near_, 40, 150), icon_)
+check(sc2_ >= 85 and at2_ == (40 + 15, 150 + 12), f"picture: nearly-the-same picture still found ({sc2_:.0f}%)")
+sc3_, _ = mc.find_picture(bg_, icon_)
+check(sc3_ < 60, f"picture: not on screen -> low score ({sc3_:.0f}%)")
+tint_ = np.clip(icon_.astype(np.int16) * np.array([0.6, 1.0, 1.3]), 0, 255).astype(np.uint8)
+sc4_, _ = mc.find_picture(place_(bg_, tint_, 100, 60), icon_, shape_only=True)
+check(sc4_ >= 85, f"picture: shape only ignores a colour tint ({sc4_:.0f}%)")
+big_ = cv2.resize(icon_, None, fx=1.1, fy=1.1, interpolation=cv2.INTER_LINEAR)
+sc5a_, _ = mc.find_picture(place_(bg_, big_, 60, 40), icon_)
+sc5b_, at5_ = mc.find_picture(place_(bg_, big_, 60, 40), icon_, sizes=True)
+check(sc5b_ > sc5a_ and sc5b_ >= 85, f"picture: 'slightly bigger / smaller' finds a 110% copy ({sc5a_:.0f}% -> {sc5b_:.0f}%)")
+check(mc.picture_detail(np.full((10, 10, 3), 90, np.uint8)) < 1 and mc.picture_detail(icon_) > 20,
+      "picture: a flat colour is refused as a picture")
+
+# the check itself (saved picture, window coordinates, found spot in screen coordinates)
+pic_name_ = mc.save_picture(icon_)
+scr_p = FakeScreen()
+scr_p.img[:] = 20
+cond_p = mc.new_cond("image"); cond_p.update(box=[0, 0, 250, 200], pic=pic_name_)
+conds_ = mc.Conditions(scr_p, {})
+ok0_, f0_ = conds_.evaluate(cond_p)
+scr_p.img[50 + 70:50 + 70 + 24, 100 + 120:100 + 120 + 30] = near_  # window (100,50) + (120,70)
+ok1_, f1_ = conds_.evaluate(cond_p)
+check(not ok0_ and ok1_ and f1_ == (100 + 120 + 15, 50 + 70 + 12), f"picture check: false, then true where it appeared {f1_}")
+
+# 'When a check becomes true': starts by itself, once per appearance, and can click where it was found
+clk_ = mc.new_step("click"); clk_.update(button="left", pos={"mode": "found"})
+auto_m = mc.new_macro([], "Auto"); auto_m["start"].update(type="when", cond=cond_p, every_ms=100, rearm=True)
+auto_m["steps"] = [clk_]
+scr_a = FakeScreen(); scr_a.img[:] = 20
+mgr, out, scr, log = mgr_with([auto_m], screen=scr_a)
+t_ = [0.0]
+def tick_(n=1):
+    for _ in range(n):
+        mgr.auto_check(t_[0]); t_[0] += 0.1
+tick_(3)
+check(not [e for e in out.events if e[0] == "btn"], "auto start: nothing while the picture isn't there")
+scr_a.img[50 + 30:50 + 30 + 24, 100 + 40:100 + 40 + 30] = icon_
+tick_(1)
+moves_ = [e for e in out.events if e[0] == "move"]
+check(len([e for e in out.events if e[0] == "btn" and e[2]]) == 1 and moves_ and moves_[-1][1:3] == (100 + 40 + 15, 50 + 30 + 12),
+      f"auto start: picture appeared -> ran once and clicked where it was found {moves_[-1][1:3] if moves_ else None}")
+tick_(5)
+check(len([e for e in out.events if e[0] == "btn" and e[2]]) == 1, "auto start: not again while it stays on screen")
+scr_a.img[:] = 20; tick_(2)
+scr_a.img[50 + 100:50 + 124, 100 + 10:100 + 40] = icon_; tick_(1)
+check(len([e for e in out.events if e[0] == "btn" and e[2]]) == 2, "auto start: gone and back -> runs again")
+auto_m["start"]["rearm"] = False; tick_(3)
+check(len([e for e in out.events if e[0] == "btn" and e[2]]) >= 4, "auto start: with 'only again after it's gone' off, repeats while it's there")
+mgr.enabled = False; n_ = len(out.events); tick_(3)
+check(len(out.events) == n_, "auto start: Macros OFF -> no automatic starts")
+check(not mc.needs_hook(auto_m) and "when" in mc.NO_KEY_STARTS, "auto start: no hotkey / hook needed")
 
 print()
 if FAILS:

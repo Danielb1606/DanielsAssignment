@@ -1931,7 +1931,8 @@ class SettingsDialog(tk.Toplevel):
         import macros as mc
         for k in core.HOTKEY_NAMES:                      # a macro already starts on this key?
             combo = core.normalize_hotkey(st.get(k, ""))
-            m = next((m for m in self.cfg.get("macros", []) if combo and mc.start_key(m) == combo), None)
+            m = next((m for m in self.cfg.get("macros", []) if combo and m.get("start", {}).get("type") not in mc.NO_KEY_STARTS
+                      and mc.start_key(m) == combo), None)
             if m:
                 problems.append(f"{core.hotkey_label(combo)} ({core.HOTKEY_NAMES[k]}) already starts the macro "
                                 f"“{m.get('name', '')}”. Pick another key, or change the macro's key.")
@@ -2408,6 +2409,7 @@ class App(tk.Tk):
         self.macro_mgr.on_change = lambda: self.log_q.put("__MACROS__")
         self.macro_mgr.step_listener = self._macro_step
         self.macro_router = mc.HotkeyRouter(self.macro_mgr, log=lambda m: self.log_q.put(m))
+        self.macro_mgr.start_auto()          # 'When a check becomes true' macros (idle unless one exists)
 
     def _macro_step(self, run, step) -> None:
         page = getattr(self, "macros_page", None)
@@ -2439,7 +2441,7 @@ class App(tk.Tk):
                 return f"the “{name}” hotkey"
         import macros as mc
         for m in self.cfg.get("macros", []):
-            if m["id"] != mid and mc.start_key(m) == combo:
+            if m["id"] != mid and m.get("start", {}).get("type") not in mc.NO_KEY_STARTS and mc.start_key(m) == combo:
                 return f"the macro “{m['name']}”"
         # keys this app presses itself: as a blocked macro key Windows would swallow those presses
         for slot, k in st["keys"].items():
@@ -3780,6 +3782,7 @@ class App(tk.Tk):
         try:
             if self.recorder is not None and self.recorder.active:
                 self.recorder.stop()
+            self.macro_mgr.stop_auto()
             self.macro_mgr.stop_all("closing")
             self._last_geo = self.geometry()
             self.macro_router.stop()

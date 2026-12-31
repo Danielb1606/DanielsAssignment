@@ -256,9 +256,9 @@ class CondEditor(tk.Frame):
         if k != self.c["kind"]:
             keep = {"negate": self.c.get("negate"), "coords": self.c.get("coords", "window")}
             fresh = mc.new_cond(k)
-            if k in ("area", "find") and self.c.get("box"):
+            if k in ("area", "find", "image") and self.c.get("box"):
                 fresh["box"] = self.c.get("box")
-            if self.c.get("colours") and k != "trigger":
+            if self.c.get("colours") and k not in ("trigger", "image"):
                 fresh["colours"] = self.c["colours"]
             self.c.clear()
             self.c.update(fresh)
@@ -311,6 +311,9 @@ class CondEditor(tk.Frame):
             label(r, "y").pack(side="left")
             entry(r, self.vars["y"], 6).pack(side="left", padx=4)
             G.button(r, "Pick on screen…", self._pick_point, font=G.SMALL, pady=3).pack(side="left", padx=8)
+        elif k == "image":
+            self._build_picture_body()
+            return
         else:
             r = self._row("Area")
             self.box_lbl = label(r, self._box_text(), fg=G.TEXT)
@@ -342,6 +345,87 @@ class CondEditor(tk.Frame):
             entry(r, self.vars["min_pixels"], 6).pack(side="left")
             label(r, "matching pixels  (its spot can be used by a following click / move: 'Where a colour was found')",
                   fg=G.MUTED, font=G.SMALL).pack(side="left", padx=6)
+
+    # -- picture anywhere in area
+    def _build_picture_body(self):
+        c = self.c
+        r = self._row("Picture")
+        self.pic_img = tk.Label(r, bg=G.IMG_BG, text="none yet", fg=G.ORANGE, font=G.SMALL, padx=6, pady=4)
+        self.pic_img.pack(side="left")
+        G.button(r, "Grab the picture…", self._grab_picture, font=G.SMALL, pady=3).pack(side="left", padx=8)
+        self._show_picture()
+        r = self._row("Search in area")
+        self.box_lbl = label(r, self._box_text(), fg=G.TEXT)
+        self.box_lbl.pack(side="left")
+        G.button(r, "Pick on screen…", self._pick_area, font=G.SMALL, pady=3).pack(side="left", padx=8)
+        label(self.body, "The picture can turn up anywhere inside this area. A smaller area is checked faster.",
+              fg=G.MUTED, font=G.SMALL).pack(anchor="w", padx=(118, 0))
+        r = self._row("Alike enough at")
+        self.vars["similarity"] = tk.StringVar(value=str(c.get("similarity", 85)))
+        entry(r, self.vars["similarity"], 5).pack(side="left")
+        label(r, "%   100 = identical · 85 = normal · 70 = loose (allows small differences)",
+              fg=G.MUTED, font=G.SMALL).pack(side="left", padx=6)
+        self.vars["shape_only"] = tk.BooleanVar(value=bool(c.get("shape_only")))
+        self.vars["sizes"] = tk.BooleanVar(value=bool(c.get("sizes")))
+        r = self._row("")
+        check(r, "Shape only (ignore colour / brightness changes)", self.vars["shape_only"]).pack(side="left")
+        r = self._row("")
+        check(r, "Also find it slightly bigger or smaller (±10%, a bit slower)", self.vars["sizes"]).pack(side="left")
+        label(self.body, "Where it's found can be used by a following click or move: 'Where a colour / picture "
+                         "was found'.", fg=G.MUTED, font=G.SMALL).pack(anchor="w", padx=(118, 0), pady=(2, 0))
+
+    def _show_picture(self):
+        pic = mc.Conditions(self.app.macro_screen, self.app.cfg).picture(self.c.get("pic", ""))
+        if pic is None:
+            self.pic_img.config(image="", text="none yet", fg=G.ORANGE)
+            return
+        h, w = pic.shape[:2]
+        sc = min(1.0, 160 / max(w, 1), 70 / max(h, 1))
+        if sc < 1:
+            pic = cv2.resize(pic, (max(1, int(w * sc)), max(1, int(h * sc))), interpolation=cv2.INTER_AREA)
+        elif max(w, h) < 40:                              # tiny pictures shown bigger so they can be seen
+            f = max(1, 40 // max(w, h))
+            pic = cv2.resize(pic, (w * f, h * f), interpolation=cv2.INTER_NEAREST)
+        self._pic_photo = G.to_photo(pic, pic.shape[1], pic.shape[0])
+        self.pic_img.config(image=self._pic_photo, text=f"  {w}×{h}", compound="left", fg=G.MUTED)
+
+    def _grab_picture(self):
+        img = self._capture()
+        if img is None:
+            return
+        d = ScreenPick(self.winfo_toplevel(), img, "box", "Drag a box tightly around the picture to look for")
+        self.wait_window(d)
+        if not d.result:
+            return
+        x, y, w, h = d.result["box"]
+        crop = img[y:y + h, x:x + w].copy()
+        if crop.size == 0 or min(w, h) < 4:
+            messagebox.showinfo(core.APP, "That's too small - drag a box of at least 4×4 pixels.", parent=self)
+            return
+        if mc.picture_detail(crop) < 3:
+            messagebox.showinfo(core.APP, "That picture is one flat colour, so it can't be told apart from anything "
+                                "else that colour. Grab something with more detail, or use an 'Area colour %' / "
+                                "'Colour anywhere' check instead.", parent=self)
+            return
+        self.c["pic"] = mc.save_picture(crop)
+        if not self.c.get("box"):
+            # until an area is picked: around where it was grabbed, with room to move (3x its size each way)
+            ih, iw = img.shape[:2]
+            bx, by = max(0, x - w * 3), max(0, y - h * 3)
+            self.c["box"] = [bx, by, min(iw, x + w * 4) - bx, min(ih, y + h * 4) - by]
+            self.box_lbl.config(text=self._box_text() + "  (around where you grabbed it - pick your own)")
+        self._show_picture()
+
+    def _pick_area(self):
+        img = self._capture()
+        if img is None:
+            return
+        d = ScreenPick(self.winfo_toplevel(), img, "box", "Drag a box around the area where the picture can appear",
+                       box=self.c.get("box"))
+        self.wait_window(d)
+        if d.result:
+            self.c["box"] = d.result["box"]
+            self.box_lbl.config(text=self._box_text())
 
     def _box_text(self):
         b = self.c.get("box")
@@ -436,6 +520,15 @@ class CondEditor(tk.Frame):
             c["value"] = num(self.vars["value"], 30, 0, 100, integer=False)
             return errs
         c["coords"] = self.coord_get()
+        if k == "image":
+            c["similarity"] = num(self.vars["similarity"], 85, 1, 100)
+            c["shape_only"] = bool(self.vars["shape_only"].get())
+            c["sizes"] = bool(self.vars["sizes"].get())
+            if not c.get("pic"):
+                errs.append("Grab the picture to look for.")
+            if not c.get("box"):
+                errs.append("Pick the area to search in.")
+            return errs
         c["similarity"] = num(self.vars["similarity"], core.DEFAULT_SIMILARITY, 1, 100)
         if k == "pixel":
             c["x"], c["y"] = num(self.vars["x"]), num(self.vars["y"])
@@ -458,7 +551,11 @@ class CondEditor(tk.Frame):
             tmp_errs = []
             if probe["kind"] != "trigger" and hasattr(self, "vars"):
                 if "similarity" in self.vars:
-                    probe["similarity"] = num(self.vars["similarity"], core.DEFAULT_SIMILARITY, 1, 100)
+                    probe["similarity"] = num(self.vars["similarity"], 85 if probe["kind"] == "image"
+                                              else core.DEFAULT_SIMILARITY, 1, 100)
+                if probe["kind"] == "image":
+                    probe["shape_only"] = bool(self.vars["shape_only"].get())
+                    probe["sizes"] = bool(self.vars["sizes"].get())
                 if probe["kind"] == "pixel" and "x" in self.vars:
                     probe["x"], probe["y"] = num(self.vars["x"]), num(self.vars["y"])
                 if "value" in self.vars:
@@ -478,14 +575,50 @@ class CondEditor(tk.Frame):
                     self.live.config(text="Live reading: can't read it (game window not open, or nothing picked yet)",
                                      fg=G.MUTED)
                 else:
-                    unit = {"pixel": "", "find": " matching pixels", "area": "% of area", "trigger": "%"}[probe["kind"]]
+                    unit = {"pixel": "", "find": " matching pixels", "area": "% of area", "trigger": "%",
+                            "image": "% alike (best spot)"}[probe["kind"]]
                     shown = ("matches" if v > 0 else "doesn't match") if probe["kind"] == "pixel" else f"{v:.0f}{unit}"
+                    if probe["kind"] == "image" and found:
+                        shown += f" at {found[0]},{found[1]}"
                     self.live.config(text=f"Live reading: {shown}  →  {'TRUE' if ok else 'false'}",
                                      fg=G.GREEN if ok else G.MUTED)
             self.light.config(fg=G.GREEN if ok else G.GREY)
         except Exception:
             pass
         self.after(400, self._tick)
+
+
+class CheckDialog(tk.Toplevel):
+    """Edit the check that starts a 'When a check becomes true' macro."""
+
+    def __init__(self, parent, app, cond: dict):
+        super().__init__(parent, bg=G.BG)
+        self.title(f"{core.APP} | Starts when")
+        self.transient(parent)
+        self.after_idle(lambda: G.center_over(self, parent.winfo_toplevel()))
+        self.saved = False
+        label(self, "Starts when this check is true", fg=G.GOLD, font=G.TITLE_FONT, bg=G.BG).pack(anchor="w", padx=16,
+                                                                                                    pady=(12, 4))
+        box = tk.Frame(self, bg=G.PANEL, highlightthickness=1, highlightbackground=G.BORDER)
+        box.pack(fill="x", padx=16, pady=6)
+        self.ed = CondEditor(box, app, cond)
+        self.ed.pack(fill="x", padx=12, pady=8)
+        self.err = label(self, "", fg=G.RED, bg=G.BG)
+        self.err.pack(anchor="w", padx=16)
+        bar = tk.Frame(self, bg=G.BG)
+        bar.pack(fill="x", padx=16, pady=(4, 14))
+        G.button(bar, "Save", self._save, kind="primary").pack(side="right")
+        G.button(bar, "Cancel", self.destroy).pack(side="right", padx=8)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+
+    def _save(self):
+        errs = self.ed.apply()
+        if errs:
+            self.err.config(text="  ".join(errs))
+            return
+        self.saved = True
+        self.destroy()
 
 
 # ================================================================ position editor
@@ -852,7 +985,7 @@ class MacrosPage(tk.Frame):
             tk.Label(top, text=m["name"], bg=row.cget("bg"), fg=G.TEXT, font=G.H_FONT, anchor="w").pack(side="left", padx=4)
             st = m["start"]
             k = mc.start_key(m)
-            sub = (f"{mc.key_label(k)} · " if k and st["type"] != "none" else "") + mc.START_TYPES[st["type"]].lower()
+            sub = (f"{mc.key_label(k)} · " if k and st["type"] not in mc.NO_KEY_STARTS else "") + mc.START_TYPES[st["type"]].lower()
             if running:
                 sub = "running · " + sub
             elif not m.get("enabled", True):
@@ -918,8 +1051,14 @@ class MacrosPage(tk.Frame):
         st = m["start"]
         r = tk.Frame(inner, bg=G.PANEL)
         r.pack(fill="x", pady=(4, 2))
-        self.type_cb, self.type_get = combo(r, mc.START_TYPES, st["type"], width=26, cmd=self._start_changed)
+        self.type_cb, self.type_get = combo(r, mc.START_TYPES, st["type"], width=34, cmd=self._start_changed)
         self.type_cb.pack(side="left")
+        if st["type"] == "when":
+            self._when_card(inner, r, m)
+            self.steps_box = tk.Frame(self.editor, bg=G.BG)
+            self.steps_box.pack(fill="both", expand=True)
+            self.draw_steps()
+            return
         label(r, "  key", fg=G.MUTED).pack(side="left")
         k = mc.start_key(m)
         self.key_lbl = label(r, mc.key_label(k) if k else "none", font=G.H_FONT, bg=G.PANEL_2, width=14)
@@ -963,7 +1102,7 @@ class MacrosPage(tk.Frame):
         # two rows so every button fits at the smallest window size: actions, then flow
         for row in ((("key", "+ Key"), ("click", "+ Mouse button"), ("move", "+ Move"), ("scroll", "+ Scroll"),
                      ("wait", "+ Wait"), ("text", "+ Text")),
-                    (("repeat", "+ Repeat"), ("if", "+ If colour"), ("wait_until", "+ Wait until"),
+                    (("repeat", "+ Repeat"), ("if", "+ If colour / picture"), ("wait_until", "+ Wait until"),
                      ("run", "+ Run macro"), ("stop", "+ Stop"))):
             tools = tk.Frame(self.steps_box, bg=G.BG)
             tools.pack(fill="x", pady=(2, 2))
@@ -1175,8 +1314,80 @@ class MacrosPage(tk.Frame):
     def _start_changed(self):
         m = self.current()
         m["start"]["type"] = self.type_get()
+        if m["start"]["type"] == "when":
+            m["start"].setdefault("cond", mc.new_cond("image"))
+            m["start"].setdefault("every_ms", 250)
+            m["start"].setdefault("rearm", True)
         self.save()
         self.show_editor()
+        if m["start"]["type"] == "when" and not self._when_ready(m):
+            self.after(100, self._edit_when)
+
+    # -- 'When a check becomes true'
+    def _when_ready(self, m) -> bool:
+        c = m["start"].get("cond") or {}
+        if c.get("kind") == "image":
+            return bool(c.get("pic") and c.get("box"))
+        if c.get("kind") == "trigger":
+            return c.get("ref") is not None
+        return bool(c.get("colours")) and (c.get("kind") == "pixel" or bool(c.get("box")))
+
+    def _when_card(self, inner, r, m):
+        st = m["start"]
+        c = st.setdefault("cond", mc.new_cond("image"))
+        ready = self._when_ready(m)
+        G.button(r, "Set the check…" if not ready else "Edit the check…", self._edit_when,
+                 kind="primary" if not ready else "normal", font=G.SMALL, pady=3).pack(side="left", padx=8)
+        r1 = tk.Frame(inner, bg=G.PANEL)
+        r1.pack(fill="x", pady=(4, 2))
+        label(r1, "Starts by itself when:", fg=G.MUTED).pack(side="left")
+        label(r1, mc.describe_cond(c, self._cond_names()) if ready else "no check set yet",
+              fg=G.STEP_COND if ready else G.ORANGE).pack(side="left", padx=6)
+        r2 = tk.Frame(inner, bg=G.PANEL)
+        r2.pack(fill="x", pady=2)
+        label(r2, "Check every", fg=G.MUTED).pack(side="left")
+        self.every_var = tk.StringVar(value=str(st.get("every_ms", 250)))
+        e = entry(r2, self.every_var, 6)
+        e.pack(side="left", padx=4)
+        e.bind("<FocusOut>", lambda _e: self._when_opts())
+        e.bind("<Return>", lambda _e: self._when_opts())
+        label(r2, "ms", fg=G.MUTED).pack(side="left")
+        self.rearm_var = tk.BooleanVar(value=bool(st.get("rearm", True)))
+        check(r2, "Only again after it has gone away", self.rearm_var, self._when_opts).pack(side="left", padx=12)
+        self.win_var = tk.BooleanVar(value=bool(st.get("only_in_window")))
+        check(r2, "Only when the game window is in front", self.win_var, self._when_opts).pack(side="left", padx=4)
+        hint = label(inner, "Off: it runs again each time it finishes while the check is still true. A following step "
+                            "can click 'Where a colour / picture was found'.", fg=G.MUTED, font=G.SMALL,
+                     justify="left", anchor="w")
+        hint.pack(anchor="w", fill="x")
+        hint.bind("<Configure>", lambda e: hint.config(wraplength=max(200, e.width - 6)))
+
+    def _cond_names(self):
+        names = {("trigger", t["id"]): t.get("name", "") for t in self.app.cfg.get("triggers", [])}
+        names.update({("globe", s["slot"]): f"flask {s['slot']}'s globe" for s in self.app.cfg.get("slots", [])})
+        return names
+
+    def _when_opts(self):
+        m = self.current()
+        if m is None or m["start"]["type"] != "when":
+            return
+        st = m["start"]
+        st["every_ms"] = num(self.every_var, 250, 20, 60000)
+        st["rearm"] = bool(self.rearm_var.get())
+        st["only_in_window"] = bool(self.win_var.get())
+        self.save()
+
+    def _edit_when(self):
+        m = self.current()
+        if m is None:
+            return
+        work = copy.deepcopy(m["start"].get("cond") or mc.new_cond("image"))
+        d = CheckDialog(self.winfo_toplevel(), self.app, work)
+        self.wait_window(d)
+        if d.saved:
+            m["start"]["cond"] = work
+            self.save()
+            self.show_editor()
 
     def _start_opts(self):
         m = self.current()

@@ -35,10 +35,19 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
   (min-max random), text (VkKeyScanW scan codes, Unicode fallback), repeat (count or forever), if (cond ->
   then / else), wait_until (cond, timeout, then 'if it gives up' steps, optionally stop), run (another macro,
   depth guard 12), stop.
-- Mouse positions per step: game window / screen / relative / found spot (last 'colour anywhere' match) /
+- Picture search (2.2.0): check kind "image" = "Picture anywhere in area": `pic` (PNG in
+  profile_dir()/macro_pictures/, `save_picture`), search `box`, `similarity` (default 85 % alike), `shape_only`
+  (greyscale), `sizes` (also 90-110 % sizes). `find_picture` = cv2 TM_CCOEFF_NORMED, best spot anywhere in the box,
+  so near-identical pictures still score high (test: brighter + changed pixels + noise = 95 %). Sets the found spot
+  (FOUND_KINDS) for 'Where a colour / picture was found'. Flat-colour grabs are refused (picture_detail < 3).
+- Start type "when" = "When a check becomes true (automatic)" (2.2.0): start.cond (any check kind), every_ms
+  (250), rearm (default on: starts again only after the check was false), only_in_window. MacroManager.auto_check
+  runs on its own thread (start_auto, 50 ms ticks, idle unless such a macro exists); the run gets the check's found
+  spot. No hotkey (NO_KEY_STARTS = none, when). Respects Macros ON/OFF.
+- Mouse positions per step: game window / screen / relative / found spot (last 'colour anywhere' / picture match) /
   where the mouse is.
 - Colour checks: pixel, area colour % (op + value), colour anywhere (min pixels; sets the found spot),
-  an existing watch/globe reading. HSV matching for real colours, RGB tolerance for greys. NOT option.
+  picture anywhere (see below), an existing watch/globe reading. HSV matching for real colours, RGB tolerance for greys. NOT option.
   Colours picked from the screen (ScreenPick), typed as hex, or Live pick (hotkey_pick grabs under the mouse).
 - **All output = SendInput hardware scan codes** (Dan: other input types didn't press in the window).
   Mouse via SendInput ABSOLUTE|VIRTUALDESK. Held keys/buttons are released when a macro stops.

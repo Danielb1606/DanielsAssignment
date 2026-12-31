@@ -18,6 +18,7 @@ import random
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
@@ -27,16 +28,20 @@ import daniels_assignment as core
 
 # ---------------------------------------------------------------- vocabulary
 START_TYPES = {"press": "Press = run once", "toggle": "Toggle on / off", "hold": "Repeat while held",
-               "sequence": "Press / while held / release", "none": "No hotkey (run by other macros)"}
+               "sequence": "Press / while held / release",
+               "when": "When a check becomes true (automatic)", "none": "No hotkey (run by other macros)"}
+NO_KEY_STARTS = ("none", "when")              # start types without a hotkey
 REPRESS = {"restart": "Restart it", "ignore": "Ignore the press", "stop": "Stop it", "queue": "Run once more after"}
 MOUSE_BUTTONS = {"left": "Left", "right": "Right", "middle": "Middle", "x1": "Mouse 4 (back)", "x2": "Mouse 5 (forward)"}
 START_MOUSE = ("middle", "x1", "x2")          # mouse buttons usable as a macro hotkey
 POS_MODES = {"window": "Game window", "screen": "Whole screen", "relative": "From where the mouse is now",
-             "found": "Where a colour was found", "cursor": "Where the mouse is (don't move)"}
+             "found": "Where a colour / picture was found", "cursor": "Where the mouse is (don't move)"}
 COND_KINDS = {"pixel": "Single pixel", "area": "Area colour %", "find": "Colour anywhere in area",
-              "trigger": "Existing trigger / globe"}
+              "image": "Picture anywhere in area", "trigger": "Existing trigger / globe"}
+FOUND_KINDS = ("find", "image")               # checks that remember where they found it (for 'click where found')
+PIC_SCALES = (0.9, 0.95, 1.0, 1.05, 1.1)      # 'slightly bigger / smaller' sizes tried
 STEP_KINDS = {"key": "Key", "click": "Mouse button", "move": "Move mouse", "scroll": "Scroll", "wait": "Wait",
-              "text": "Type text", "repeat": "Repeat", "if": "If colour", "wait_until": "Wait until colour",
+              "text": "Type text", "repeat": "Repeat", "if": "If colour / picture", "wait_until": "Wait until colour / picture",
               "run": "Run another macro", "stop": "Stop this macro"}
 STEP_GROUP = {"key": "key", "text": "key", "click": "mouse", "move": "mouse", "scroll": "mouse", "wait": "wait",
               "repeat": "loop", "if": "cond", "wait_until": "cond", "run": "start", "stop": "start"}
@@ -84,6 +89,7 @@ def new_cond(kind: str) -> dict:
     c.update({"pixel": {"x": 0, "y": 0, "colours": [], "similarity": 20},
               "area": {"box": None, "colours": [], "similarity": core.DEFAULT_SIMILARITY, "op": "below", "value": 30},
               "find": {"box": None, "colours": [], "similarity": core.DEFAULT_SIMILARITY, "min_pixels": 3},
+              "image": {"box": None, "pic": "", "similarity": 85, "shape_only": False, "sizes": False},
               "trigger": {"source": "trigger", "ref": None, "op": "below", "value": 30}}[kind])
     return c
 
@@ -155,7 +161,7 @@ def _pos_text(p: dict) -> str:
     if m == "cursor":
         return "at the mouse"
     if m == "found":
-        return f"at found colour {p.get('x', 0):+d},{p.get('y', 0):+d}"
+        return f"where it was found {p.get('x', 0):+d},{p.get('y', 0):+d}"
     if m == "relative":
         return f"by {p.get('x', 0):+d},{p.get('y', 0):+d}"
     return f"at {p.get('x', 0)},{p.get('y', 0)} ({'window' if m == 'window' else 'screen'})"
@@ -172,6 +178,9 @@ def describe_cond(c: dict, names: Optional[Dict] = None) -> str:
         return f"{neg}{cols} {word} {c.get('value'):g}% of area"
     if k == "find":
         return f"{neg}{cols} anywhere in area"
+    if k == "image":
+        extra = (", shape only" if c.get("shape_only") else "") + (", any size ±10%" if c.get("sizes") else "")
+        return f"{neg}picture in area (≥{c.get('similarity', 85):g}% alike{extra})"
     if k == "trigger":
         nm = (names or {}).get((c.get("source"), c.get("ref")), f"{c.get('source')} {c.get('ref')}")
         word = "at least" if c.get("op") == "above" else "below"
@@ -472,6 +481,54 @@ class WinOutput(Output):
 
 
 # ---------------------------------------------------------------- conditions
+# ---------------------------------------------------------------- pictures for 'picture anywhere in area'
+def picture_dir() -> Path:
+    return core.profile_dir() / "macro_pictures"
+
+
+def picture_path(name: str) -> Path:
+    return picture_dir() / name
+
+
+def save_picture(img: np.ndarray) -> str:
+    """Store a grabbed picture in the profile; returns its file name (kept in the check as 'pic')."""
+    d = picture_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"pic_{new_id()}.png"
+    cv2.imwrite(str(d / name), img)
+    return name
+
+
+def picture_detail(img: np.ndarray) -> float:
+    """How much detail a picture has (0 = one flat colour, which can't be searched for as a picture)."""
+    return float(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).std()) if img is not None and img.size else 0.0
+
+
+def find_picture(area: np.ndarray, pic: np.ndarray, shape_only: bool = False,
+                 sizes: bool = False) -> Tuple[float, Optional[Tuple[int, int]]]:
+    """Best match of `pic` anywhere in `area`: (similarity 0-100, centre of the match in area coords).
+    Normalised correlation, so small differences (shading, a few changed pixels, slightly different
+    brightness) still score high; shape_only also ignores colour; sizes tries 90-110 % sizes."""
+    if area is None or pic is None or not area.size or not pic.size:
+        return 0.0, None
+    a = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY) if shape_only else area
+    p0 = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY) if shape_only else pic
+    best, pos = -1.0, None
+    for sc in (PIC_SCALES if sizes else (1.0,)):
+        p = p0 if sc == 1.0 else cv2.resize(p0, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
+        ph, pw = p.shape[:2]
+        if ph < 2 or pw < 2 or ph > a.shape[0] or pw > a.shape[1]:
+            continue
+        res = cv2.matchTemplate(a, p, cv2.TM_CCOEFF_NORMED)
+        res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
+        _, mx, _, (x, y) = cv2.minMaxLoc(res)
+        if mx > best:
+            best, pos = float(mx), (x + pw // 2, y + ph // 2)
+    if pos is None:
+        return 0.0, None
+    return max(0.0, best) * 100.0, pos
+
+
 class Conditions:
     """Evaluates colour checks. Screen coordinates internally; window coordinates are turned into
     screen ones with the profile's window position."""
@@ -480,6 +537,21 @@ class Conditions:
         self.screen = screen
         self.cfg = cfg or {}
         self._models: Dict[tuple, object] = {}
+        self._pics: Dict[str, tuple] = {}
+
+    def picture(self, name: str) -> Optional[np.ndarray]:
+        if not name:
+            return None
+        path = picture_path(name)
+        try:
+            mt = path.stat().st_mtime
+        except OSError:
+            return None
+        hit = self._pics.get(name)
+        if hit is None or hit[0] != mt:
+            hit = (mt, cv2.imread(str(path)))
+            self._pics[name] = hit
+        return hit[1]
 
     def _origin(self, c: dict) -> Optional[Tuple[int, int]]:
         if c.get("coords", "window") == "screen":
@@ -523,6 +595,16 @@ class Conditions:
         org = self._origin(c)
         if org is None:
             return None, None
+        if k == "image":
+            pic, box = self.picture(c.get("pic", "")), c.get("box")
+            if pic is None or not box:
+                return None, None
+            x, y, w, h = box
+            img = self.screen.grab(org[0] + x, org[1] + y, w, h)
+            if img is None:
+                return None, None
+            score, at = find_picture(img, pic, c.get("shape_only", False), c.get("sizes", False))
+            return score, ((org[0] + x + at[0], org[1] + y + at[1]) if at else None)
         if k == "pixel":
             img = self.screen.grab(org[0] + int(c["x"]), org[1] + int(c["y"]), 1, 1)
             if img is None:
@@ -555,6 +637,9 @@ class Conditions:
             ok = v > 0
         elif k == "find":
             ok = found is not None
+        elif k == "image":
+            ok = v >= float(c.get("similarity", 85))
+            found = found if ok else None
         else:
             ok = v >= float(c.get("value", 0)) if c.get("op") == "above" else v < float(c.get("value", 0))
         if c.get("negate"):
@@ -761,7 +846,7 @@ class Run:
                     self._pace(t0, cancel)                        # forever loop that did nothing: don't spin
         elif t == "if":
             ok, found = self.mgr.conditions.evaluate(s["cond"])
-            if s["cond"].get("kind") == "find":
+            if s["cond"].get("kind") in FOUND_KINDS:
                 self.found = found                                # nothing found = no old position either
             self.run_steps(s.get("then", []) if ok else s.get("else", []), cancel)
         elif t == "wait_until":
@@ -771,11 +856,11 @@ class Run:
             while True:
                 ok, found = self.mgr.conditions.evaluate(s["cond"])
                 if ok:
-                    if s["cond"].get("kind") == "find":
+                    if s["cond"].get("kind") in FOUND_KINDS:
                         self.found = found
                     return
                 if timeout > 0 and self.mgr.clock() - start >= timeout:
-                    if s["cond"].get("kind") == "find":
+                    if s["cond"].get("kind") in FOUND_KINDS:
                         self.found = None
                     self.mgr.log(f"{self.macro['name']}: waited {timeout:g} s - gave up.")
                     self.run_steps(s.get("on_timeout", []), cancel)
@@ -876,6 +961,9 @@ class MacroManager:
         self.enabled = True
         self.on_change: Callable[[], None] = lambda: None
         self.step_listener: Optional[Callable[[Run, dict], None]] = None
+        self._auto: Dict[int, dict] = {}          # automatic starts: next check time, armed
+        self._auto_thread: Optional[threading.Thread] = None
+        self._auto_quit = threading.Event()
         self.set_macros((cfg or {}).get("macros", []))
 
     # sleeping: real time, but wakes as soon as a cancel event is set
@@ -909,9 +997,11 @@ class MacroManager:
             self.step_listener(run, step)
 
     def _mode(self, m: dict) -> str:
-        return {"press": "once", "none": "once", "toggle": "loop", "hold": "hold", "sequence": "sequence"}[m["start"]["type"]]
+        return {"press": "once", "none": "once", "when": "once", "toggle": "loop", "hold": "hold",
+                "sequence": "sequence"}[m["start"]["type"]]
 
-    def start(self, mid, why: str = "", mode: Optional[str] = None, chain: Tuple[int, ...] = ()) -> Optional[Run]:
+    def start(self, mid, why: str = "", mode: Optional[str] = None, chain: Tuple[int, ...] = (),
+              found: Optional[Tuple[int, int]] = None) -> Optional[Run]:
         if self._stopping:
             return None
         if mid in self.runs:
@@ -921,6 +1011,8 @@ class MacroManager:
             if m is None or self._stopping:
                 return None
             run = Run(m, self, chain)
+            if found is not None:
+                run.found = found                   # a picture / colour that started it: 'click where found'
             md = mode or self._mode(m)
             run.mode = md
             self.runs[mid] = run
@@ -976,6 +1068,53 @@ class MacroManager:
         self.output.release_all()
         self.log(f"■ All macros stopped ({why}) - every held key and mouse button released.")
         self.on_change()
+
+    # -- automatic starts: 'When a check becomes true'
+    def auto_check(self, now: Optional[float] = None) -> None:
+        """One round of the automatic starts (called every ~50 ms by start_auto's thread, or by tests).
+        Each 'when' macro's check is tested every 'every_ms'; the macro starts when it becomes true and -
+        with 'rearm' (default) - only again after it has been false in between."""
+        now = self.clock() if now is None else now
+        if not self.enabled or self._stopping:
+            return
+        for m in list(self.macros.values()):
+            st = m.get("start", {})
+            if st.get("type") != "when" or not m.get("enabled", True) or not st.get("cond"):
+                continue
+            mid = m["id"]
+            a = self._auto.setdefault(mid, {"next": 0.0, "armed": True})
+            if now < a["next"]:
+                continue
+            a["next"] = now + max(20, int(st.get("every_ms", 250))) / 1000.0
+            try:
+                ok, found = self.conditions.evaluate(st["cond"])
+            except Exception:
+                core.note_error("automatic start check")
+                continue
+            if not ok:
+                a["armed"] = True
+                continue
+            if mid in self.runs or (st.get("rearm", True) and not a["armed"]):
+                continue
+            if st.get("only_in_window") and not self.screen.window_focused():
+                continue
+            a["armed"] = False
+            self.start(mid, why="check became true", found=found)
+
+    def start_auto(self) -> None:
+        if self._auto_thread is not None:
+            return
+
+        def loop():
+            while not self._auto_quit.is_set():
+                if any(m.get("start", {}).get("type") == "when" for m in self.macros.values()):
+                    self.auto_check()
+                self._auto_quit.wait(0.05)
+        self._auto_thread = threading.Thread(target=loop, daemon=True, name="macro-auto-starts")
+        self._auto_thread.start()
+
+    def stop_auto(self) -> None:
+        self._auto_quit.set()
 
     # -- hotkey events
     def pressed(self, mid) -> None:
@@ -1048,7 +1187,7 @@ def needs_hook(m: dict) -> bool:
     """A keyboard/mouse hook is needed for mouse-button hotkeys, keys the game should still get, and
     keys the macro presses itself (Windows' own hotkeys would swallow the macro's own presses too)."""
     k = start_key(m)
-    if not k or m["start"]["type"] == "none":
+    if not k or m["start"]["type"] in NO_KEY_STARTS:
         return False
     return k in MOUSE_KEY_NAMES or not m["start"].get("block", True) or sends_key(m, k.split("+")[-1])
 
@@ -1078,7 +1217,7 @@ class HotkeyRouter:
         self.extra_keys = {core.normalize_hotkey(k): f for k, f in (extra or {}).items() if core.normalize_hotkey(k)}
         reg, hook = {}, {}
         for m in macros:
-            if not m.get("enabled", True) or m["start"]["type"] == "none":
+            if not m.get("enabled", True) or m["start"]["type"] in NO_KEY_STARTS:
                 continue
             k = start_key(m)
             if not k:
