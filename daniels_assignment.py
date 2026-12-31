@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -162,7 +162,7 @@ def apply_advanced(st: dict) -> None:
 HOTKEY_NAMES = {"hotkey_toggle": "Start / stop", "hotkey_pause": "Pause / resume", "hotkey_town": "Town mode on / off",
                 "hotkey_panic": "Stop all macros", "hotkey_record": "Record a macro (start / stop)",
                 "hotkey_pick": "Pick the colour under the mouse",
-                "hotkey_watches": "Watches on / off"}
+                "hotkey_watches": "Pause / resume all watches"}
 MODIFIERS = ("ctrl", "alt", "shift")
 
 

@@ -78,18 +78,23 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
 - Hotkey registration retries (HOTKEY_RETRIES x HOTKEY_RETRY_S, ~30 s) before saying a key is taken: after a
   self-update the old copy still holds every hotkey for a moment (2.0.1 came up with NO working hotkeys).
 
-## Watches run on their own (2.1.0, Dan's choice)
-- Watches (= triggers) have their own engine (`gui.WatchEngine`): a FlaskReader on `core.watch_only_cfg(cfg)`
-  (flasks switched off) + a FlaskController with every slot "off" and the switched-on triggers. Started/stopped
-  from the Watches page (green Start / red Stop + status line) or `hotkey_watches` (default NONE - Dan: give new
-  things no hotkey by default, he sets one if he wants). Each watch card has a quick "on" box (= `enabled`).
-- The flask engine (Start / F7) no longer runs watches (it's started with triggers=[]); Flask Start needs a
-  flask set up. Flask Test mode still shows watch readings ("would press").
+## Watches run on their own (2.1.0 / 2.1.1, Dan's choice)
+- Each watch (= trigger) is started / stopped INDIVIDUALLY on its card (▶ Start / ■ Stop, green outline while
+  running) - Dan: "just like how I can turn some flasks off". Stored per watch as `running` (remembered: started
+  watches carry on when the app reopens, `_sync_watches` 1.5 s after start). The old `enabled` flag stays True
+  (the editor's Enabled row is gone). New / old watches start STOPPED.
+- One engine runs them (`gui.WatchEngine`): a FlaskReader on `core.watch_only_cfg(cfg)` with just the running
+  watches + a FlaskController with every slot "off". `App._sync_watches()` runs it exactly while >= 1 watch is
+  started, and restarts it on any change (start/stop, edit, calibrate, profile, window, settings).
+- Bar above the cards: status ("RUNNING: Life, Mana · waiting: town mode") + "■ Stop all".
+  `hotkey_watches` (default NONE - Dan: new things get no hotkey unless he sets one) pauses / resumes them all
+  (`watches_suspended`, not saved).
+- The flask engine (Start / F7) no longer runs watches (triggers=[]); Flask Start needs a flask set up. Flask
+  Test mode still shows watch readings ("would press").
 - What holds them is Dan's choice (Settings page -> Watches): `watch_follow_pause` (F8, and the program looking
   dimmed) and `watch_follow_town` (town mode), both default on; `triggers_need_belt` still applies. Implemented
   as `FlaskController(external_hold=...)` -> `App._watch_hold()`; F8 also pauses running watches when the
   flasks aren't running (`app.paused_all`).
-- Any change while they run (edit, calibrate, on/off, profile, window, settings) restarts them (`_restart_watches`).
 - The Settings page scrolls (ScrollBody with max_h=0 = fill mode).
 
 ## Profiles (1.10.0, Dan picked "option C")

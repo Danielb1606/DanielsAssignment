@@ -1351,7 +1351,7 @@ class SettingsPage(tk.Frame):
             check(box, text, self.wv[key], self._watch_opts).pack(anchor="w")
         label(box, "Watches are started and stopped on the Watches page"
                    + (f" or with {core.hotkey_label(st['hotkey_watches'])}." if st.get("hotkey_watches")
-                      else " (you can give them a hotkey in All settings)."),
+                      else " (you can give them a pause / resume hotkey in All settings)."),
               fg=G.MUTED, font=G.SMALL).pack(anchor="w", pady=(4, 0))
         # hotkeys + everything else
         box = self._box("Hotkeys and everything else")

@@ -287,13 +287,13 @@ class WatchEngine:
     def start(self) -> bool:
         self.stop(quiet=True)
         cfg = core.load_config()
-        on = [t for t in cfg.get("triggers", []) if t.get("enabled", True)]
+        on = [dict(t, enabled=True) for t in cfg.get("triggers", []) if t.get("running")]
         if not on:
-            self.error = "No watch is switched on - tick one on the Watches page first."
+            self.error = "No watch is running - press ▶ Start on one first."
             return False
         try:
             loc = core.WindowLocator(cfg["window_title"], cfg.get("screen_origin", (0, 0)))
-            reader = core.FlaskReader(core.watch_only_cfg(cfg), loc, core.ScreenGrabber())
+            reader = core.FlaskReader(dict(core.watch_only_cfg(cfg), triggers=on), loc, core.ScreenGrabber())
         except SystemExit:
             self.error = "No watch is set up yet - Calibrate one first."
             return False
@@ -1275,10 +1275,6 @@ class TriggerEditDialog(tk.Toplevel):
         r = row("Repeat every - max (ms)")
         entry(r, "repeat_max_ms")
         tk.Label(r, text="random in this range", bg=PANEL, fg=MUTED, font=SMALL).pack(side="left", padx=8)
-        r = row("Enabled")
-        self.enabled = tk.BooleanVar(value=bool(self.t.get("enabled", True)))
-        tk.Checkbutton(r, variable=self.enabled, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
-                       highlightthickness=0).pack(side="left")
         tk.Label(f, text="The first press waits the normal press delay; key hold time is the same as the flasks'.",
                  bg=PANEL, fg=MUTED, font=SMALL).pack(anchor="w", padx=12, pady=(2, 10))
 
@@ -1321,7 +1317,7 @@ class TriggerEditDialog(tk.Toplevel):
             self.err.config(text="Use whole numbers for the percentages and times.")
             return
         t["repeat"] = bool(self.repeat.get())
-        t["enabled"] = bool(self.enabled.get())
+        t["enabled"] = True                   # started / stopped on its card (t["running"]) since 2.1.1
         errs = core.validate_trigger(t)
         if errs:
             self.err.config(text="\n".join(errs))
@@ -1562,10 +1558,10 @@ class TriggerRow(tk.Frame):
         self.pill.pack(pady=(6, 4))
         btns = tk.Frame(right, bg=PANEL)
         btns.pack()
-        self.on_var = tk.BooleanVar(value=bool(trig.get("enabled", True)))
-        tk.Checkbutton(btns, text="on", variable=self.on_var, command=lambda: app.set_watch_on(self.tid, self.on_var.get()),
-                       bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL, activeforeground=TEXT,
-                       font=SMALL, highlightthickness=0, cursor="hand2").pack(side="left", padx=(0, 6))
+        self.run_btn = button(btns, "▶  Start", lambda: app.set_watch_running(self.tid, not self._running),
+                              kind="go", font=(FONT_BOLD, 10), pady=3, padx=12)
+        self.run_btn.pack(side="left", padx=(0, 8))
+        self._running = None
         button(btns, "Calibrate", lambda: app.calibrate_trigger(self.tid), font=SMALL, pady=3).pack(side="left", padx=2)
         button(btns, "Edit", lambda: app.edit_trigger(self.tid), font=SMALL, pady=3).pack(side="left", padx=2)
         self._photo = None
@@ -1577,18 +1573,25 @@ class TriggerRow(tk.Frame):
                              f"stops above {trig['rearm_above']}% · "
                              + (f"every {trig['repeat_min_ms']}-{trig['repeat_max_ms']} ms" if trig.get("repeat", True)
                                 else "once"))
+        if not trig.get("running") and not testing:
+            live, crop, value = False, None, None        # a stopped watch shows its saved picture, no reading
         if crop is None and trig.get("box") and core.trigger_ref_path(trig["id"]).exists():
             crop = cv2.imread(str(core.trigger_ref_path(trig["id"])))
         if crop is not None and crop.size:
             self._photo = to_photo(crop, 64, 64)
             self.img.config(image=self._photo)
         self.bar.delete("all")
-        if not trig.get("enabled", True):
-            self.pill.config(text="OFF", bg=GREY, fg=TEXT)
-        elif not (trig.get("box") and core.trigger_ref_path(trig["id"]).exists()):
+        running = bool(trig.get("running"))
+        if running != self._running:
+            self._running = running
+            set_button(self.run_btn, "■  Stop" if running else "▶  Start", "danger" if running else "go")
+            self.config(highlightbackground=GREEN if running else BORDER)
+        if not (trig.get("box") and core.trigger_ref_path(trig["id"]).exists()):
             self.pill.config(text="NOT SET UP - Calibrate", bg=ORANGE, fg=ON_COLOUR)
+        elif not running and not testing:
+            self.pill.config(text="STOPPED", bg=GREY, fg=TEXT)
         elif not live or value is None:
-            self.pill.config(text="ready", bg=GREY, fg=TEXT)
+            self.pill.config(text="starting…" if running else "ready", bg=GREY, fg=TEXT)
         else:
             colour = GREEN if value >= trig["rearm_above"] else (RED if value < trig["fire_below"] else ORANGE)
             self.bar.create_rectangle(0, 0, 260 * value / 100.0, 12, fill=colour, width=0)
@@ -2143,6 +2146,7 @@ class App(tk.Tk):
         self.log_q: "queue.Queue[str]" = queue.Queue()
         self.engine = Engine(self.log_q)
         self.paused_all = False            # F8 (also holds the watches if Dan chose so)
+        self.watches_suspended = False     # the optional watches hotkey pauses / resumes them all
         self.watch_engine = WatchEngine(self.log_q, self._watch_hold)
         self.cfg = core.load_config()
         # hotkeys added in 2.0 get their (clash-free) key picked once and saved, so they never move later
@@ -2169,6 +2173,7 @@ class App(tk.Tk):
         self.report_callback_exception = self._ui_error
         self.refresh_cards_idle()
         self.after(250, self._tick)
+        self.after(1500, self._sync_watches)     # watches you left started carry on
         self.hotkeys = core.make_hotkey_listener(core.get_settings(self.cfg),
                                                  lambda name: self.log_q.put("__HK__" + name),
                                                  lambda m: self.log_q.put(m))
@@ -2329,8 +2334,8 @@ class App(tk.Tk):
         button(th, "+  Add watch", self.add_trigger, font=SMALL, pady=3).pack(side="right")
         wbar = tk.Frame(wp, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         wbar.pack(fill="x", padx=18, pady=(8, 0))
-        self.watch_btn = button(wbar, "▶  Start watches", self.toggle_watches, kind="go", font=H_FONT, pady=6, padx=16)
-        self.watch_btn.pack(side="left", padx=10, pady=8)
+        self.watch_btn = button(wbar, "■  Stop all", self.stop_all_watches, kind="danger", font=SMALL, pady=4, padx=12)
+        self.watch_btn.pack(side="right", padx=10, pady=8)
         self.watch_state = tk.Label(wbar, text="", bg=PANEL, fg=MUTED, font=FONT, anchor="w", justify="left")
         self.watch_state.pack(side="left", fill="x", expand=True, padx=6)
         self.watch_state.bind("<Configure>", lambda e: self.watch_state.config(wraplength=max(150, e.width - 6)))
@@ -2338,8 +2343,8 @@ class App(tk.Tk):
         self.trig_frame.pack(fill="x", padx=18, pady=(6, 0))
         self.trig_rows: Dict[int, TriggerRow] = {}
         self._rebuild_triggers()
-        tk.Label(wp, text="Watches run on their own - not tied to the flasks' Start (F7). Tick a watch's “on” box "
-                          "to include it. Flask Test mode also shows their readings.",
+        tk.Label(wp, text="Each watch has its own ▶ Start / ■ Stop and runs on its own - not tied to the flasks' Start (F7). "
+                          "Started watches carry on when you reopen the app. Flask Test mode also shows their readings.",
                  bg=BG, fg=MUTED, font=SMALL, wraplength=900, justify="left").pack(anchor="w", padx=20, pady=8)
 
         # ---- Activity page
@@ -3426,7 +3431,8 @@ class App(tk.Tk):
             self._toggle_pause()
         elif name == "hotkey_watches":
             self.toggle_watches()
-            self.write_log("Watches on (hotkey)." if self.watch_engine.running else "Watches off (hotkey).")
+            self.write_log("Watches paused (hotkey) - press it again to carry on." if self.watches_suspended
+                           else "Watches carry on (hotkey).")
         elif name == "hotkey_town" and self.engine.mode == "run":
             self._toggle_town()
         elif name == "hotkey_panic":
@@ -3471,54 +3477,77 @@ class App(tk.Tk):
         return ""
 
     def toggle_watches(self):
-        if self.watch_engine.running:
-            self.watch_engine.stop()
-            self.paused_all = self.paused_all and self.engine.mode == "run"
-        else:
-            self._auto_profile(force=True)
-            if not self.cfg.get("window_title"):
-                messagebox.showinfo(core.APP, "Choose your program in “Program window” first.")
-                return
-            if not self.watch_engine.start():
-                messagebox.showinfo(core.APP, self.watch_engine.error or "Couldn't start the watches.")
-        self._update_watch_bar()
+        """The watches hotkey (none unless Dan sets one): pause every running watch / carry on."""
+        self.watches_suspended = not getattr(self, "watches_suspended", False)
+        self._sync_watches()
         self._show_triggers_live()
 
-    def _restart_watches(self, why: str = "") -> None:
-        """Settings of a watch changed while they run: pick the change up straight away."""
-        if self.watch_engine.running:
-            self.watch_engine.stop(quiet=True)
+    def stop_all_watches(self):
+        n = 0
+        for t in self.cfg.get("triggers", []):
+            if t.get("running"):
+                t["running"] = False
+                n += 1
+        if n:
+            core.save_config(self.cfg)
+            self.write_log(f"Stopped all watches ({n}).")
+        self._sync_watches()
+        self._show_triggers_live()
+
+    def _sync_watches(self, why: str = "") -> None:
+        """Run the watches' engine exactly when at least one watch is started (each card has its own
+        Start / Stop). Any change - a watch started/stopped, edited, calibrated, the profile or window -
+        restarts it so the change counts straight away."""
+        want = [t for t in self.cfg.get("triggers", []) if t.get("running")]
+        if want and not getattr(self, "watches_suspended", False) and self.cfg.get("window_title"):
             if not self.watch_engine.start():
-                self.write_log("Watches OFF - " + (self.watch_engine.error or "couldn't restart them") + ".")
+                self.write_log("Watches not running - " + (self.watch_engine.error or "couldn't start them") + ".")
             elif why:
                 self.write_log(why)
+        elif self.watch_engine.running:
+            self.watch_engine.stop(quiet=True)
+            self.write_log(why or "Watches stopped.")
         self._update_watch_bar()
+
+    def _restart_watches(self, why: str = "") -> None:
+        self._sync_watches(why)
 
     def _update_watch_bar(self):
         if not hasattr(self, "watch_btn"):
             return
         st = core.get_settings(self.cfg)
-        on = [t for t in self.cfg.get("triggers", []) if t.get("enabled", True)]
-        hk = f"   ·   {core.hotkey_label(st['hotkey_watches'])} starts / stops them" if st.get("hotkey_watches") else ""
-        if self.watch_engine.running:
-            set_button(self.watch_btn, "■  Stop watches", "danger")
-            hold = self._watch_hold()
-            if not hold:
-                hold = getattr(self.watch_engine.controller, "hold_reason", "") or ""
-            self.watch_state.config(text=f"RUNNING - {len(on)} on" + (f"  ·  waiting: {hold}" if hold else "") + hk,
+        trigs = self.cfg.get("triggers", [])
+        running = [t for t in trigs if t.get("running")]
+        hk = (f"   ·   {core.hotkey_label(st['hotkey_watches'])} pauses / resumes them all"
+              if st.get("hotkey_watches") else "")
+        set_button(self.watch_btn, enabled=bool(running))
+        if getattr(self, "watches_suspended", False) and running:
+            self.watch_state.config(text=f"PAUSED by the hotkey - {len(running)} started" + hk, fg=ORANGE)
+        elif self.watch_engine.running:
+            hold = self._watch_hold() or getattr(self.watch_engine.controller, "hold_reason", "") or ""
+            names = ", ".join(t["name"] for t in running)
+            self.watch_state.config(text=f"RUNNING: {names}" + (f"  ·  waiting: {hold}" if hold else "") + hk,
                                     fg=ORANGE if hold else GREEN)
+        elif running and not self.cfg.get("window_title"):
+            self.watch_state.config(text="Choose your program in “Program window” so the watches can run.", fg=ORANGE)
         else:
-            set_button(self.watch_btn, "▶  Start watches", "go")
-            self.watch_state.config(text=f"Stopped - {len(on)} of {len(self.cfg.get('triggers', []))} switched on" + hk,
+            self.watch_state.config(text=f"No watch running - press ▶ Start on the ones you want ({len(trigs)} set up)." + hk,
                                     fg=MUTED)
 
-    def set_watch_on(self, tid: int, on: bool):
+    def set_watch_running(self, tid: int, on: bool):
         t = next((x for x in self.cfg.get("triggers", []) if x["id"] == tid), None)
         if t is None:
             return
-        t["enabled"] = bool(on)
+        if on and not (t.get("box") and core.trigger_ref_path(tid).exists()):
+            messagebox.showinfo(core.APP, f"“{t['name']}” isn't set up yet - click its Calibrate button first.")
+            return
+        if on and not self.cfg.get("window_title"):
+            messagebox.showinfo(core.APP, "Choose your program in “Program window” first.")
+            return
+        t["running"] = bool(on)
+        t["enabled"] = True
         core.save_config(self.cfg)
-        self._restart_watches(f"“{t['name']}” {'on' if on else 'off'}.")
+        self._sync_watches(f"“{t['name']}” {'started' if on else 'stopped'}.")
         self._show_triggers_live()
 
     def _set_auto_town(self):
