@@ -57,7 +57,7 @@ RECENT_ERRORS: "collections.deque[str]" = collections.deque(maxlen=20)   # for "
 def note_error(where: str) -> None:
     """Remember the current exception (with its full traceback) for diagnostics."""
     RECENT_ERRORS.append(f"[{time.strftime('%H:%M:%S')}] {where}\n{traceback.format_exc()}")
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 # Saved next to the .exe when packaged (a one-file .exe unpacks itself to a
 # temporary folder, so __file__ would point somewhere that gets deleted).
 _BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -310,6 +310,8 @@ def slot_options(cfg: Optional[dict]) -> Dict[int, dict]:
             o["globe_below"] = float(g.get("below", GLOBE_BELOW))
             o["globe_again"] = float(g.get("again_ms", GLOBE_AGAIN_MS)) / 1000.0
             o["globe_again_max"] = max(o["globe_again"], float(g.get("again_max_ms", g.get("again_ms", GLOBE_AGAIN_MS))) / 1000.0)
+            if g.get("only"):
+                o["globe_only"] = True                # pressed ONLY by the globe, never by its role's own rule
         if sc.get("use_while_running"):
             o["use_while_running"] = True             # may be pressed even while its timer strip is showing
         out[int(sc["slot"])] = o
@@ -1731,16 +1733,22 @@ class FlaskController:
         if not self._quicksilver_running(r, now):
             # after a quicksilver didn't respond, try a different one next
             for slot in sorted(self.quick, key=lambda q: (q in self.failed_slots, q)):
+                if self._globe_only(slot):
+                    continue
                 if r[slot].visible and r[slot].full and self._can_schedule(slot, now):
                     self._schedule(slot, now)
                     break
         for slot in self.instill:
             rd = r[slot]
+            if self._globe_only(slot):
+                continue                              # Dan: only when the globe is low, not whenever it's full
             if rd.visible and rd.full and self._can_schedule(slot, now) and not self._still_running(slot, rd, now):
                 self._schedule(slot, now)
         # utility flasks: keep each one's effect going on its own (no taking turns)
         for slot in self.utility:
             rd = r[slot]
+            if self._globe_only(slot):
+                continue
             low = (not rd.active) or rd.remaining * 100 < self.refresh_below.get(slot, 10) \
                 or self.slot_opts.get(slot, {}).get("use_while_running", False)
             ready = rd.strip_only or (rd.visible and rd.full)     # strip-only: no picture to say "full"
@@ -1776,6 +1784,9 @@ class FlaskController:
                 self.queued.add(slot)
                 self.last_globe_press[slot] = now
                 self.log(f"[{now:8.3f}] slot {slot} globe still low ({rd.globe:.0f}%) -> press at +{(fire - now) * 1000:.0f} ms")
+
+    def _globe_only(self, slot: int) -> bool:
+        return bool(self.slot_opts.get(slot, {}).get("globe_only"))
 
     def _still_running(self, slot: int, rd: SlotReading, now: float) -> bool:
         """A flask whose effect still has at least its 'use again below' % left (10% by

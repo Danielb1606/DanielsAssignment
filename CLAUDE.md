@@ -106,6 +106,21 @@ self-updaters (which look for that asset name) can update to 2.x. Python module/
   flasks aren't running (`app.paused_all`).
 - The Settings page scrolls (ScrollBody with max_h=0 = fill mode).
 
+## Globe only (2.3.0)
+- Per flask, with a globe link: "Only press when the globe is low" (`globe.only` -> slot_opts globe_only) skips the
+  role's own rule (life/mana 'when full', quicksilver rotation, utility upkeep): only the globe presses it. With
+  'press again after' = the flask's duration it isn't pressed again until that time has passed (Dan's mana setup:
+  below 50%, again after the flask's duration, checks_per_second 5).
+
+## Import / export (2.3.0) - setup_io.py
+- Settings page -> Import / export. Export = the profile as JSON text (settings, flasks' roles/delays/globe numbers/
+  while-running, watches' keys/numbers/running, macros). Import = paste -> Check (apply_setup on a COPY: lists every
+  change + notes, refuses unknown keys / bad values with a plain message, nothing applied) -> Import (backup
+  `before_import_<time>.json` in the profile folder, save, reload everything). Calibration (boxes, colours, pictures)
+  never travels. Watches and macros are matched by name; new ones are added (watches stopped + uncalibrated).
+  Chat code fences around the JSON are accepted. Format documented at the top of setup_io.py - Claude writes
+  setups for Dan in this format. Keep apply_setup in step with any new setting / field.
+
 ## Profiles (1.10.0, Dan picked "option C")
 - Each profile = a complete setup: window_title/size/origin, bar_rgb, slots (boxes, roles, delays, globe links,
   timer strips) and triggers, in `daniels_assignment_data/profiles/<pN>/profile.json` + its pictures.

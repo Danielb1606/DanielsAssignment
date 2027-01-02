@@ -588,6 +588,108 @@ class CondEditor(tk.Frame):
         self.after(400, self._tick)
 
 
+class TextDialog(tk.Toplevel):
+    """Export (read-only text + Copy) or Import (paste -> Check -> Import)."""
+
+    def __init__(self, parent, app, mode: str, text: str = ""):
+        super().__init__(parent, bg=G.BG)
+        import setup_io
+        self.io, self.app, self.mode = setup_io, app, mode
+        self.title(f"{core.APP} | {'Import setup' if mode == 'import' else 'Export setup'}")
+        self.transient(parent)
+        self.geometry("860x640")
+        self.after_idle(lambda: G.center_over(self, parent.winfo_toplevel()))
+        self.result = None
+        label(self, "Import setup" if mode == "import" else "Your setup as text", fg=G.GOLD, font=G.TITLE_FONT,
+              bg=G.BG).pack(anchor="w", padx=16, pady=(12, 0))
+        label(self, "Paste the setup text below, then Check." if mode == "import" else
+              "Copy this and paste it to Claude (or keep it as a backup). Calibration isn't in it.",
+              fg=G.MUTED, bg=G.BG).pack(anchor="w", padx=16)
+        bar = tk.Frame(self, bg=G.BG)
+        bar.pack(side="bottom", fill="x", padx=16, pady=(4, 14))
+        self.txt = tk.Text(self, bg=G.PANEL_2, fg=G.TEXT, insertbackground=G.TEXT, font=(G.MONO, 10), relief="flat",
+                           highlightthickness=1, highlightbackground=G.BORDER, highlightcolor=G.GOLD, wrap="none",
+                           height=14, undo=True)
+        self.txt.pack(fill="both", expand=True, padx=16, pady=6)
+        if text:
+            self.txt.insert("1.0", text)
+        if mode == "import":
+            self.report = tk.Text(self, bg=G.PANEL, fg=G.TEXT, font=(G.FONT_FAMILY, 10), relief="flat", height=9,
+                                  highlightthickness=1, highlightbackground=G.BORDER, wrap="word")
+            self.report.pack(fill="x", padx=16, pady=(0, 4))
+            self.report.tag_configure("bad", foreground=G.RED)
+            self.report.tag_configure("note", foreground=G.ORANGE)
+            self.report.tag_configure("head", foreground=G.GOLD)
+            self.report.insert("1.0", "Nothing checked yet.")
+            self.report.config(state="disabled")
+            self.go_btn = G.button(bar, "⇩  Import", self._import, kind="primary")
+            self.go_btn.pack(side="right")
+            G.set_button(self.go_btn, enabled=False)
+            G.button(bar, "Check", self._check).pack(side="right", padx=8)
+            G.button(bar, "Paste", self._paste).pack(side="left")
+            self.txt.bind("<<Modified>>", self._edited)
+        else:
+            self.txt.config(state="disabled")
+            G.button(bar, "Copy to clipboard", self._copy, kind="primary").pack(side="right")
+        G.button(bar, "Close" if mode == "export" else "Cancel", self.destroy).pack(side="right", padx=8)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+
+    def _copy(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.txt.get("1.0", "end").strip())
+        messagebox.showinfo(core.APP, "Copied.", parent=self)
+
+    def _paste(self):
+        try:
+            t = self.clipboard_get()
+        except tk.TclError:
+            return
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", t)
+        self._check()
+
+    def _edited(self, _e=None):
+        self.txt.edit_modified(False)
+        self._plan = None
+        G.set_button(self.go_btn, enabled=False)
+
+    def _say(self, parts):
+        self.report.config(state="normal")
+        self.report.delete("1.0", "end")
+        for text, tag in parts:
+            self.report.insert("end", text + "\n", tag)
+        self.report.config(state="disabled")
+
+    def _check(self):
+        self._plan = None
+        try:
+            data = self.io.parse(self.txt.get("1.0", "end"))
+            new, changes, notes = self.io.apply_setup(self.app.cfg, data)
+        except ValueError as e:
+            self._say([("Can't import this - nothing was changed:", "head"), (str(e), "bad")])
+            G.set_button(self.go_btn, enabled=False)
+            return
+        except Exception as e:
+            core.note_error("import check")
+            self._say([("Can't import this:", "head"), (f"{e.__class__.__name__}: {e}", "bad")])
+            return
+        if not changes:
+            self._say([("This text doesn't change anything.", "head")])
+            return
+        parts = [(f"Importing will change {len(changes)} thing(s):", "head")] + [("•  " + c, "") for c in changes]
+        parts += [("•  " + n, "note") for n in notes]
+        self._say(parts)
+        self._plan = (new, changes, notes)
+        G.set_button(self.go_btn, enabled=True)
+
+    def _import(self):
+        if not self._plan:
+            return
+        self.result = self._plan
+        self.destroy()
+
+
 class CheckDialog(tk.Toplevel):
     """Edit the check that starts a 'When a check becomes true' macro."""
 
@@ -1574,6 +1676,15 @@ class SettingsPage(tk.Frame):
                   fg=G.TEXT if st.get(k) else G.MUTED).pack(side="left")
         G.button(box, "⚙  All settings (hotkeys, flask keys, timing, Advanced)…", self.app.open_settings,
                  font=G.FONT, pady=5).pack(anchor="w", pady=(8, 2))
+        # import / export as text
+        box = self._box("Import / export")
+        label(box, "Copy your setup as text, or paste in setup text (for example one Claude wrote for you). "
+                   "An import shows exactly what it changes first, and keeps a backup. Calibration (boxes, colours, "
+                   "pictures) isn't changed.", fg=G.MUTED, font=G.SMALL, wraplength=760, justify="left").pack(anchor="w")
+        r = tk.Frame(box, bg=G.PANEL)
+        r.pack(anchor="w", pady=(6, 2))
+        G.button(r, "⇩  Import setup…", self.app.import_setup, kind="primary", font=G.FONT, pady=5).pack(side="left")
+        G.button(r, "⇧  Export my setup…", self.app.export_setup, font=G.FONT, pady=5).pack(side="left", padx=8)
 
     def _box(self, title):
         f = tk.Frame(self.root_, bg=G.PANEL, highlightthickness=1, highlightbackground=G.BORDER)

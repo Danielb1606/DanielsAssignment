@@ -534,6 +534,78 @@ mgr.enabled = False; n_ = len(out.events); tick_(3)
 check(len(out.events) == n_, "auto start: Macros OFF -> no automatic starts")
 check(not mc.needs_hook(auto_m) and "when" in mc.NO_KEY_STARTS, "auto start: no hotkey / hook needed")
 
+# ---------------------------------------------------------------- 2.2.1 'only when the globe is low' + duration
+import daniels_assignment as core3
+ck_ = [0.0]; pr_ = []; gl_ = [100.0]
+def rd_():
+    out = {sl: core3.SlotReading(False, False, False, 0.0, 0.0, None, 1.0, match=0.0, calibrated=False) for sl in range(1, 6)}
+    r2 = core3.SlotReading(True, True, False, 1.0, 1.0, None, 1.0, match=1.0)     # flask 2 FULL
+    r2.globe = gl_[0]
+    out[2] = r2
+    return out
+opts_ = core3.slot_options({"slots": [{"slot": 2, "globe": {"box": [1, 1, 1, 1], "below": 50, "again_ms": 4000,
+                                                                 "again_max_ms": 4000, "only": True}}]})
+gc = core3.FlaskController(rd_, lambda s: pr_.append((s, ck_[0])) or True, clock=lambda: ck_[0], sleep=lambda t: None,
+                           log=lambda m: None, settings=dict(core3.get_settings({}), delay_min_ms=0, delay_max_ms=0),
+                           kinds={1: "off", 2: "mana", 3: "off", 4: "off", 5: "off"}, slot_opts=opts_)
+gc.belt_min_flasks = 1
+def run_(secs):
+    end = ck_[0] + secs
+    while ck_[0] < end:
+        gc.poll(); gc._fire_due(); ck_[0] += 0.05
+run_(3)
+check(not pr_, "globe only: flask FULL but mana 100% -> not pressed (its 'when full' rule is off)")
+gl_[0] = 40; run_(0.5)
+check(len(pr_) == 1, f"globe only: mana below 50% -> pressed ({len(pr_)})")
+run_(3)
+check(len(pr_) == 1, "globe only: still low, but the 4 s duration hasn't passed -> waits")
+run_(1.2)
+check(len(pr_) == 2 and abs(pr_[1][1] - pr_[0][1] - 4.0) < 0.2, f"globe only: still low after 4 s -> pressed again ({pr_[1][1] - pr_[0][1]:.2f} s later)" if len(pr_) > 1 else "globe only: pressed again after 4 s")
+gl_[0] = 80; run_(1); gl_[0] = 40; run_(1)
+check(len(pr_) == 2, "globe only: mana back up and down again within the duration -> no early press")
+
+# ---------------------------------------------------------------- 2.3.0 import / export setup text
+import json as json_
+import setup_io as sio
+base_ = {"settings": {"hotkey_town": "f10"}, "slots": [{"slot": i, "box": [1, 1, 5, 5] if i > 2 else None,
+                                                    "kind": core2.SLOT_KINDS[i]} for i in range(1, 6)],
+         "triggers": [{"id": 1, "name": "Mana", "key": "2", "fire_below": 60, "rearm_above": 61, "repeat": False,
+                       "repeat_min_ms": 200, "repeat_max_ms": 600, "box": [1, 1, 2, 2], "running": True}],
+         "macros": [], "profiles": [{"id": "p1", "name": "PoE"}], "active_profile": "p1"}
+ex_ = sio.export_setup(base_)
+round_, ch0_, _ = sio.apply_setup(base_, sio.parse(json_.dumps(ex_)))
+same_ = all(a.get("kind") == b.get("kind") and a.get("box") == b.get("box") for a, b in zip(base_["slots"], round_["slots"]))
+check(same_ and [t["name"] for t in round_["triggers"]] == ["Mana"] and core2.get_settings(round_) == core2.get_settings(base_),
+      "export -> import of the same setup changes nothing")
+txt_ = """```json
+{"format": "daniels-macro-recorder", "version": 1,
+ "settings": {"checks_per_second": 5},
+ "flasks": [{"slot": 2, "role": "Mana", "globe": {"below": 50, "again_s": 4.5, "again_max_s": 4.5, "only": true}}],
+ "watches": [{"name": "Mana", "running": false}, {"name": "Rage", "key": "r", "start_below": 30, "stop_above": 60}],
+ "macros": [{"name": "Spam Q", "start": {"type": "hold", "key": "mouse4"},
+             "steps": [{"type": "key", "key": "q"}, {"type": "wait", "min_ms": 50, "max_ms": 50}]}]}
+```"""
+new_, ch_, notes_ = sio.apply_setup(base_, sio.parse(txt_))
+s2_ = next(x for x in new_["slots"] if x["slot"] == 2)
+check(core2.get_settings(new_)["checks_per_second"] == 5 and s2_["globe"]["below"] == 50 and s2_["globe"]["again_ms"] == 4500
+      and s2_["globe"]["only"] and s2_.get("box") is None, "import: settings + flask 2 globe-only numbers (calibration untouched)")
+check(any("isn't linked to a globe yet" in n for n in notes_), "import: says when a flask still needs its globe linked")
+mana_ = next(t for t in new_["triggers"] if t["name"] == "Mana"); rage_ = next(t for t in new_["triggers"] if t["name"] == "Rage")
+check(mana_["running"] is False and mana_["box"] == [1, 1, 2, 2] and rage_["key"] == "r" and not rage_.get("running"),
+      "import: watch matched by name (box kept), new watch added stopped")
+sq_ = next(m for m in new_["macros"] if m["name"] == "Spam Q")
+check(sq_["start"]["type"] == "hold" and sq_["start"]["key"] == "mouse4" and [x["type"] for x in sq_["steps"]] == ["key", "wait"]
+      and all("id" in x for x in sq_["steps"]), "import: macro built with proper ids and defaults")
+check(base_["slots"][1].get("globe") is None and len(base_["triggers"]) == 1, "import: the original config isn't touched until applied")
+for bad_, why_ in (('{"settings": {"checks_per_secnd": 5}}', "Unknown setting"), ('{"flasks": [{"slot": 9}]}', "no flask"),
+                   ('{"flasks": [{"slot": 2, "role": "potion"}]}', "role must be"), ('{not json', "isn't valid"),
+                   ('{"watches": [{"name": "X", "start_below": 70, "stop_above": 50}]}', "stop_above must be higher")):
+    try:
+        sio.apply_setup(base_, sio.parse(bad_)); got_ = "accepted"
+    except ValueError as e:
+        got_ = str(e)
+    check(why_ in got_, f"import refuses a mistake with a clear message: {got_[:70]}")
+
 print()
 if FAILS:
     print(f"{len(FAILS)} MACRO CHECK(S) FAILED")

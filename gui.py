@@ -594,11 +594,17 @@ class FlaskSettingsDialog(tk.Toplevel):
         g = self.sc.get("globe") or {}
         if g.get("box"):
             b = section("Globe", "Pressed whenever the linked globe drops below this much of its colour "
-                        "(as well as its normal rule). The card shows the globe % live in Test mode.")
+                        "(as well as its normal rule, unless you tick 'only'). The card shows the globe % live.")
             field(b, "below", "Press when the globe is below", g.get("below", core.GLOBE_BELOW), "%")
             field(b, "again", "If still low, press again after (min)", g.get("again_ms", core.GLOBE_AGAIN_MS) / 1000, "seconds")
             field(b, "again_max", "...up to (max)", g.get("again_max_ms", g.get("again_ms", core.GLOBE_AGAIN_MS)) / 1000,
                   "seconds (random in between)")
+            tk.Label(b, text="Tip: set both to the flask's duration, so it's only pressed again once it has run out.",
+                     bg=PANEL, fg=MUTED, font=SMALL).pack(anchor="w", pady=(2, 0))
+            self.globe_only = tk.BooleanVar(value=bool(g.get("only")))
+            tk.Checkbutton(b, text="Only press when the globe is low (not whenever the flask is full / its usual rule)",
+                           variable=self.globe_only, bg=PANEL, fg=TEXT, selectcolor=PANEL_2, activebackground=PANEL,
+                           activeforeground=TEXT, font=FONT, highlightthickness=0).pack(anchor="w", pady=(4, 0))
         else:
             b = section("Globe", "Not linked. Use “Link to a globe…” on the flask's name menu to press "
                         "this flask when your life or mana globe gets low.")
@@ -661,7 +667,12 @@ class FlaskSettingsDialog(tk.Toplevel):
             self.sc["globe"]["below"] = below
             self.sc["globe"]["again_ms"] = int(again * 1000)
             self.sc["globe"]["again_max_ms"] = int(again_max * 1000)
-            notes.append(f"globe below {below:g}%")
+            if self.globe_only.get():
+                self.sc["globe"]["only"] = True
+                notes.append(f"only when the globe is below {below:g}%")
+            else:
+                self.sc["globe"].pop("only", None)
+                notes.append(f"globe below {below:g}%")
         if refresh is not None:
             self.sc["refresh_below"] = refresh
         if self.run_var.get() == "allow":
@@ -2866,6 +2877,44 @@ class App(tk.Tk):
             self.hotkeys.paused = on
         if getattr(self, "macro_router", None) is not None:
             self.macro_router.paused = on
+
+    def export_setup(self):
+        import json, macro_ui, setup_io
+        txt = json.dumps(setup_io.export_setup(self.cfg), indent=1, ensure_ascii=False)
+        self.wait_window(macro_ui.TextDialog(self, self, "export", txt))
+
+    def import_setup(self):
+        import macro_ui, setup_io
+        self.pause_hotkeys(True)
+        try:
+            d = macro_ui.TextDialog(self, self, "import")
+            self.wait_window(d)
+        finally:
+            self.pause_hotkeys(False)
+        if not d.result:
+            return
+        new, changes, notes = d.result
+        try:
+            bak = setup_io.backup(self.cfg)
+            core.save_config(new)
+        except Exception as e:
+            core.note_error("import")
+            messagebox.showerror(core.APP, f"Couldn't import: {e}")
+            return
+        self.cfg = core.load_config()
+        self.hotkeys.update(core.get_settings(self.cfg))
+        self._update_hotkey_hint()
+        self._load_profile_ui(f"Imported setup ({len(changes)} change(s)). Backup of before: {bak} in the profile folder.")
+        for w in self.pages["settings"].winfo_children():
+            w.destroy()
+        self.settings_page = macro_ui.SettingsPage(self.pages["settings"], self)
+        self.settings_page.pack(fill="both", expand=True, padx=18, pady=12)
+        for c in changes:
+            self.write_log("  • " + c)
+        for n in notes:
+            self.write_log("  ! " + n)
+        if self.engine.mode == "run":
+            self.write_log("Flask changes apply the next time you press Start.")
 
     def open_settings(self):
         self.pause_hotkeys(True)
